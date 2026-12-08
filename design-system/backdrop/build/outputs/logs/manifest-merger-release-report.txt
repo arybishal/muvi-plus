@@ -1,0 +1,16 @@
+-- Merging decision tree log ---
+manifest
+ADDED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml:2:13-83
+INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml:2:13-83
+	package
+		INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml
+	xmlns:android
+		ADDED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml:2:23-81
+uses-sdk
+INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml reason: use-sdk injection requested
+INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml
+INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml
+	android:targetSdkVersion
+		INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml
+	android:minSdkVersion
+		INJECTED from D:\muvi\design-system\backdrop\build\intermediates\tmp\ProcessLibraryManifest\release\tempAndroidManifest3121042049916513946.xml
