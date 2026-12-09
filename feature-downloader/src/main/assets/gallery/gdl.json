@@ -1,0 +1,11 @@
+{
+  "packages": {
+    "gallery-dl": "1.32.19",
+    "requests": "2.34.2",
+    "urllib3": "2.8.0",
+    "idna": "3.20",
+    "certifi": "2026.10.23",
+    "charset-normalizer": "3.5.2"
+  },
+  "sha256": "784031ad55b129f00d48983df3d70464ef420f62ddae22f02e5bf4707674909c"
+}

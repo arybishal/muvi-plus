@@ -3,6 +3,8 @@ package com.muvi.feature.music.lyrics
 import android.net.Uri
 import com.muvi.core.model.MusicItem
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 data class LyricLine(
     val timeMs: Long,
@@ -46,13 +48,14 @@ object LyricsParser {
 }
 
 object LyricsRepository {
-    fun loadForTrack(item: MusicItem): List<LyricLine> {
-        val uri = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return emptyList()
+    /** Reads and parses the sidecar .lrc off the UI thread. */
+    suspend fun loadForTrack(item: MusicItem): List<LyricLine> = withContext(Dispatchers.IO) {
+        val uri = runCatching { Uri.parse(item.uri) }.getOrNull() ?: return@withContext emptyList()
         val path = if (uri.scheme == "file") uri.path else null
-        if (path.isNullOrBlank()) return emptyList()
+        if (path.isNullOrBlank()) return@withContext emptyList()
         val audioFile = File(path)
         val lrcFile = File(audioFile.parentFile, "${audioFile.nameWithoutExtension}.lrc")
-        if (!lrcFile.exists() || !lrcFile.canRead()) return emptyList()
-        return runCatching { LyricsParser.parseLrc(lrcFile.readText()) }.getOrDefault(emptyList())
+        if (!lrcFile.exists() || !lrcFile.canRead()) return@withContext emptyList()
+        runCatching { LyricsParser.parseLrc(lrcFile.readText()) }.getOrDefault(emptyList())
     }
 }

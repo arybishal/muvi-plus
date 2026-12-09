@@ -1,6 +1,5 @@
 ﻿package com.muvi.designsystem.backdrop
 
-import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -18,8 +17,7 @@ import com.muvi.designsystem.theme.LocalReducedEffects
 import com.muvi.designsystem.theme.MuviColors
 
 /**
- * Backdrop handle placeholder. MUVI features use this wrapper API only,
- * so real Backdrop capture can be wired in when the toolchain is upgraded.
+ * Restrained glass backdrop handle for floating navigation, mini-player, and overlays.
  */
 class MuviBackdrop internal constructor()
 
@@ -44,17 +42,16 @@ fun Modifier.muviGlassSurface(
     shape: Shape,
     backdrop: MuviBackdrop? = null,
     tint: Color = MuviColors.Glass,
-    border: Color = MuviColors.GlassBorder,
-    blurRadius: Dp = 24.dp,
-    lensHeight: Dp = 10.dp,
-    lensAmount: Dp = 14.dp,
+    border: Color = MuviColors.BorderSubtle,
+    blurRadius: Dp = 20.dp,
+    lensHeight: Dp = 8.dp,
+    lensAmount: Dp = 10.dp,
 ): Modifier {
     val reduced = LocalReducedEffects.current
-    val surfaceTint = if (reduced) MuviColors.GlassStrong else tint
-    // Blur/lens capture from Backdrop requires compatible AGP+Compose toolchain.
-    // This keeps the same wrapper API and provides a premium translucent fallback.
+    val surfaceTint = if (reduced) MuviColors.Surface else tint
+    val borderColor = if (reduced) MuviColors.Border else border
     return this
         .clip(shape)
         .background(surfaceTint)
-        .border(1.dp, if (Build.VERSION.SDK_INT >= 26) border else border.copy(alpha = 0.5f), shape)
+        .border(1.dp, borderColor, shape)
 }

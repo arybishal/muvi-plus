@@ -1,8 +1,11 @@
 ﻿package com.muvi.player
 
 import android.content.Intent
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
@@ -17,9 +20,19 @@ import com.muvi.player.ui.MuviRoot
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var frameTiming: FrameTimingMonitor? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.WHITE, Color.WHITE)
+        )
+        requestMaxRefreshRate()
+        if (BuildConfig.DEBUG) {
+            val rate = currentDisplay()?.refreshRate ?: 60f
+            frameTiming = FrameTimingMonitor(window, rate).also { it.start() }
+        }
         val container = (application as MuviApp).container
         val sharedUrl = extractSharedUrl(intent)
         setContent {
@@ -49,10 +62,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        // Some devices reset the window rate after a pause; ask for the top mode again.
+        requestMaxRefreshRate()
+    }
+
+    override fun onDestroy() {
+        frameTiming?.stop()
+        frameTiming = null
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
     }
+
+    /**
+     * Asks the display for its highest mode. Compose paints on every display frame, so a
+     * 120 Hz panel then gets 120 frames per second instead of the default 60 Hz mode.
+     */
+    private fun requestMaxRefreshRate() {
+        val display = currentDisplay() ?: return
+        val maxRate = display.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
+        window.attributes = window.attributes.apply { preferredRefreshRate = maxRate }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            // Also pick the display mode closest to that rate for this window.
+            val mode = display.supportedModes.maxByOrNull { it.refreshRate }
+            if (mode != null) {
+                window.attributes = window.attributes.apply { preferredDisplayModeId = mode.modeId }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplay(): android.view.Display? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) display else windowManager.defaultDisplay
 
     private fun extractSharedUrl(intent: Intent?): String? {
         if (intent?.action != Intent.ACTION_SEND) return null

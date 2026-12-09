@@ -1,211 +1,102 @@
-﻿# Design Specification (Dark Liquid Glass)
+﻿# Design Specification (Clean Light Gradient UI)
 
 ## 1. Design Direction
 
-MUVI uses a single dark Liquid Glass visual language inspired by **AndroidLiquidGlass / Backdrop** (`io.github.kyant0:backdrop`, Apache-2.0). The UI should feel like layered dark glass over living content, not generic Material dark theme.
+MUVI uses a **Clean Light Gradient** visual language inspired by modern mobile media & downloader apps (VidSnap reference): crisp `#FFFFFF` surface cards on a soft lavender-tinted `#F6F6FB` canvas, anchored by vibrant **Purple → Pink → Coral** gradients for primary hero actions, mode selectors, progress indicators, and player accents.
 
-### Visual pillars
-- **Dark translucent surfaces:** layered glass with controlled opacity and blur.
-- **Refraction depth:** lens/refraction used sparingly on key surfaces (nav bar, mini player, sheets, primary cards).
-- **Soft illumination:** subtle highlights/gradients; no neon overload.
-- **Content-first:** media artwork/thumbnails remain primary.
-- **Motion with restraint:** fluid transitions, no constant expensive animations.
+### Visual Pillars
+- **Airy Light Canvas:** Soft off-white `#F6F6FB` background with crisp `#FFFFFF` cards and subtle `#EEEEF6` borders.
+- **Vibrant Gradient Accents:** High-energy linear gradients (`#7C5CFF → #EC4899` hero, `#7C5CFF → #5B6CFF` video, `#FF5E7E → #FF8A5B` audio/MP3) used purposefully on hero banners, mode cards, primary CTAs, and progress bars.
+- **High-Legibility Hierarchy:** Deep ink `#161622` primary text, `#6B6E82` secondary text, `#9A9DB0` muted captions.
+- **Content & Action Clarity:** Pill-shaped inputs, segmented tab switches, circular play buttons, and green status banners (`#E7F8EF` / `#16A34A`) for completed downloads.
+- **Motion with Restraint:** Fast 150ms transitions with a `Reduced Effects` accessibility toggle that disables shadows and animations.
 
-## 2. Backdrop Capability Mapping (Verified)
+## 2. Color & Surface Tokens (`MuviTokens.kt`)
 
-| Capability | Backdrop evidence | MUVI use |
-|---|---|---|
-| Layer backdrop drawing | `rememberLayerBackdrop` / `layerBackdrop` (docs) | Capture content behind floating bars/sheets. |
-| Blur effect | `blur(radius, edgeTreatment)` (API 12+) | Glass softness on panels. |
-| Lens/refraction | `lens(refractionHeight, refractionAmount, depthEffect, chromaticAberration)` (API 13+, CornerBasedShape) | Primary nav/mini-player/hero cards only. |
-| Color controls/vibrancy | `saturation/brightness/contrast`, `vibrancy()` | Dark-theme legibility tuning. |
-| Compose Multiplatform | build config/README | Use in Jetpack Compose Android UI. |
-| No high-level components | README states create your own | Build MUVI design-system module. |
-
-**Constraints (verified):** lens needs Android 13+ and `CornerBasedShape`; effects are RenderEffect/RuntimeShader based; FAQ warns setup crash if `layerBackdrop` not used correctly. Unverified: exact FPS/memory on low-end devices for full-screen continuous use.
-
-## 3. Color & Surface Tokens (Proposed)
-
-Dark-only palette (tokens, final values tuned during implementation):
-
-| Token | Value (proposed) | Use |
+| Token | Value | Use |
 |---|---:|---|
-| `bg.canvas` | #0A0D12 | App background base |
-| `bg.elevated` | #121722 | Behind-glass backdrop |
-| `glass.surface` | #FFFFFF @ 8-14% | Glass panels |
-| `glass.border` | #FFFFFF @ 12-20% | Edge highlight |
-| `glass.highlight` | #BFE3FF @ 10-18% | Specular/lens accent |
-| `text.primary` | #F5F7FA | Primary text |
-| `text.secondary` | #B7C0CC | Secondary text |
-| `accent.primary` | #7DD3FC | Active/seek/progress |
-| `accent.success` | #7EE787 | Completed/downloaded |
-| `accent.warning` | #F2CC60 | Limited/attention |
-| `accent.danger` | #FF7B72 | Errors/destructive |
-| `scrim` | #000000 @ 35-60% | Over media/video overlays |
+| `Canvas` | `#F6F6FB` | Main app background |
+| `CanvasRaised` | `#FFFFFF` | Raised input/surface background |
+| `Surface` | `#FFFFFF` | Standard cards, bottom bar, mini-player |
+| `SurfaceElevated` | `#F0F0F8` | Segmented tab tracks, secondary pills |
+| `CanvasDeep` | `#ECECF5` | Deep contrast container |
+| `Border` | `#E2E3EE` | Outlined controls & active borders |
+| `BorderSubtle` | `#EEEEF6` | Card outlines & dividers |
+| `TextPrimary` | `#161622` | Headings & primary titles |
+| `TextSecondary` | `#6B6E82` | Subtitles, metadata, inactive icons |
+| `TextMuted` | `#9A9DB0` | Placeholders & tertiary captions |
+| `Accent` | `#7C5CFF` | Active tab, links, primary accent |
+| `AccentPink` | `#EC4899` | Gradient endpoint & audio slider |
+| `AccentCoral` | `#FF6B8B` | Audio highlights |
+| `AccentOrange` | `#FF8A5B` | Audio gradient endpoint |
+| `Success` | `#16A34A` | Completed badges & status banners |
+| `SuccessContainer` | `#E7F8EF` | Status banner background |
+| `Warning` | `#D97706` | Queued / paused states |
+| `Danger` | `#EF4444` | Errors / cancel / delete |
+| `HeroGradient` | `#7C5CFF → #EC4899` | Hero card, primary CTA, progress bars |
+| `VideoGradient` | `#7C5CFF → #5B6CFF` | Video downloader & video fallback art |
+| `AudioGradient` | `#FF5E7E → #FF8A5B` | MP3 downloader & audio fallback art |
 
-Accessibility: maintain WCAG AA contrast for text; provide "Reduce glass effects" toggle that lowers blur/lens and increases surface opacity.
+## 3. Typography (`MuviTheme.kt`)
 
-## 4. Glass Surface Hierarchy
+- **Font Family:** Clean geometric `FontFamily.SansSerif`.
+- **Scale:**
+  - `headlineLarge`: 28sp Bold (`-0.5sp` tracking)
+  - `headlineMedium`: 22sp Bold (`-0.25sp` tracking) — Hero & Now Playing titles
+  - `titleLarge`: 20sp Bold — Brand header & top bar titles
+  - `titleMedium`: 15sp SemiBold — Card titles & section headers
+  - `titleSmall`: 13sp SemiBold — Compact rows & mini-player
+  - `bodyLarge`: 15sp Regular
+  - `bodyMedium`: 13sp Regular
+  - `bodySmall`: 12sp Regular — Metadata & file sizes
+  - `labelLarge`: 13sp SemiBold — Chips, segmented tabs, buttons
+  - `labelMedium` / `labelSmall`: 11sp / 10sp Medium — Nav labels & badges
 
-| Level | Component | Blur | Lens | Border | Notes |
-|---|---|---:|---:|---:|---|
-| G0 | Background canvas | none | none | none | artwork/gradient/noise. |
-| G1 | Cards/list containers | low | none | subtle | default content surface. |
-| G2 | Floating nav/mini-player | medium | low | visible | primary persistent glass. |
-| G3 | Sheets/dialogs/player controls | medium-high | medium | strong | transient focus surfaces. |
-| G4 | Hero now-playing / featured | high | selective | strong | limited to 1 area/screen. |
+## 4. Core Design System Components (`design-system/components`)
 
-## 5. Typography (Proposed)
+- **`MuviBrandHeader`**: Gradient rounded-square download icon + `"Welcome back"` / `"MUVI"` title + trailing status badge or action button.
+- **`MuviSurfaceCard`**: Rounded `#FFFFFF` card with `1.dp` `#EEEEF6` border.
+- **`MuviPrimaryButton` / `MuviSecondaryButton` / `MuviGhostButton`**: Pill-shaped CTAs (`HeroGradient` for primary, white outlined for secondary).
+- **`MuviSegmentedTabs`**: Pill-shaped `#F0F0F8` track with elevated white active pill (`Active | Completed`, `All | Videos | MP3 | Saved`).
+- **`MuviGradientProgressBar`**: Rounded pill progress bar with `HeroGradient` / `AudioGradient` fill.
+- **`MuviStatusBanner`**: `#E7F8EF` pill banner with checkmark icon and `#16A34A` text.
+- **`MuviGradientIconBadge`**: Rounded square gradient icon container for media types.
+- **`MuviCirclePlayButton`**: Circular `#F0F0F8` play button with `#7C5CFF` icon.
 
-- **Display/Title:** rounded geometric sans (e.g., Google Sans/Outfit equivalent; verify license/availability). 
-- **Body/UI:** readable sans (e.g., Inter/Roboto Flex). 
-- **Mono/meta:** for codec/bitrate/file paths.
-- Scale: 12/14/16/20/24/32sp; line heights 1.3–1.5; tab labels 12-13sp medium.
+## 5. Navigation & Global Chrome (`MuviRoot.kt`)
 
-## 6. Navigation
+### Bottom Navigation (5 Destinations)
+1. **Home** — Downloader hero, Video/MP3 mode cards, platforms, active progress, recent downloads
+2. **Video** — Local video library, Continue Watching, Folders, History, ExoPlayer playback
+3. **Music** — Audio library, Songs/Albums/Artists/Playlists, Full-screen Now Playing, Queue, EQ, Lyrics
+4. **Library** — Unified Downloads & device files (`All | Videos | MP3 | Saved`), storage bar
+5. **Settings** — Playback, Downloads, Experimental feature flags, Storage, Reduced Effects
 
-### Bottom navigation (5 destinations)
-1. Home
-2. Video
-3. Music
-4. Library
-5. Settings
+### Global Overlays
+- **Floating Mini-Player**: White rounded card with `#E2E3EE` border, subtle shadow, album thumbnail, play/pause, next, and pink progress bar anchored above the bottom bar.
 
-Behavior:
-- Glass floating bar (G2) above system nav inset; rounded CornerBasedShape.
-- Selected: accent icon/label + subtle lens/glow pill.
-- Unselected: muted icon/label.
-- Tap reselect scrolls to top/resets section.
-- State preserved per tab via Navigation saved state.
-- Deep links: `muvi://home`, `.../video`, `.../music`, `.../library`, `.../settings`, plus content IDs.
+## 6. Key Screen Specifications
 
-### Global overlays
-- Mini-player above nav when playback active (Video audio mode/Music).
-- Download progress chip in Home tab and global snackbar for completion/failure.
+### Home & Downloader Flow (`HomeScreen.kt`)
+- **Brand Header**: Gradient app badge + `"Welcome back"` / `"MUVI"` + active download count pill.
+- **Hero Card**: `HeroGradient` rounded card (`24.dp`) with `"Download anything, anytime."` and embedded white pill URL input (`Paste` chip + circular gradient submit arrow).
+- **Choose Downloader**: 2-column gradient cards (`Video Downloader` in `VideoGradient`, `MP3 Downloader` in `AudioGradient`) that open the **Downloader Config Dialog**:
+  - Platform selector (`Facebook`, `Instagram`, `TikTok`)
+  - URL input pill with `Paste`
+  - Media preview card
+  - Quality radio cards (`1080p Full HD BEST`, `720p HD`, `480p SD`, `360p Low` or `320k / 192k / 128k`)
+  - Full-width gradient CTA (`Download Video` / `Download MP3`)
+- **Supported Platforms**: Horizontal row of white bordered platform chips.
+- **Progress & Downloads**: `MuviSegmentedTabs` (`Active` / `Completed`), `HeroGradient` active summary banner with circular progress ring, and individual job cards with gradient progress bars and Pause/Resume/Cancel controls.
 
-## 7. Screen Inventory
+### Downloads / Library (`LibraryScreen.kt`)
+- `"Downloads"` header with Search & Sort actions.
+- `MuviSegmentedTabs`: `All` | `Videos` | `MP3` | `Saved`.
+- **Storage Used Card**: White card showing used vs. total device storage with `MuviGradientProgressBar`.
+- **Media List**: White cards with `MuviMediaThumbnail`, file metadata, and `MuviCirclePlayButton` (tap card for details/delete).
 
-### Home
-- Downloader Home (input + recent downloads)
-- URL Preview/Metadata
-- Format Selection sheet
-- Download Queue
-- Download Details
-- Recent Downloads
+### Music Now Playing (`MusicScreen.kt`)
+- Light `#F6F6FB` canvas with `"Now Playing"` header, green `MuviStatusBanner`, large centered rounded-square artwork (`HeroGradient` fallback), centered title/artist, `AccentPink` slider, and `AudioGradient` circular Play/Pause button.
 
-### Video
-- Video Home (Continue watching, Recently added, categories)
-- Folder Browser
-- Movies list
-- Series list
-- Season Details
-- Episode List
-- Video Player
-- Subtitle/Audio Track selectors
-- Video Playback Settings
-
-### Music
-- Music Home
-- Songs / Albums / Artists / Genres / Folders
-- Playlist list / Playlist details
-- Search
-- Now Playing
-- Queue
-- Lyrics
-- Equalizer
-- Online Discovery (provider-gated)
-
-### Library
-- All Files
-- Downloads
-- Videos / Music / Audio / Documents
-- File Details
-- Storage Info
-
-### Settings
-- Main Settings
-- Downloader Settings
-- Video Settings
-- Music Settings
-- Storage/Permissions
-- Privacy & Diagnostics
-- About/Licenses
-
-## 8. Key Screen Layouts (Text Wireframes)
-
-### Home / Downloader
-```
-[Status bar]
-[Title: MUVI Home] [Paste] [Share]
-[Glass URL Input Card________________________]
-[Detected source chip] [Support status]
-[Preview card: thumbnail | title | duration]
-[Format selector: Video/Audio | Quality | Size]
-[Primary CTA: Download]
-[Queue summary: 2 running, 1 queued]
-[Recent downloads list cards...]
-[Floating Glass Bottom Nav]
-```
-
-### Video Player
-```
-[Video surface]
-[Top glass bar: back | title | audio/subtitle/settings]
-[Center gestures: brightness/seek/volume]
-[Bottom glass controls: progress | prev/next | play | speed | aspect | PiP | lock]
-```
-
-### Music Now Playing
-```
-[Backdrop artwork blur]
-[Artwork]
-[Title/Artist]
-[Progress]
-[Controls: shuffle prev play next repeat]
-[Queue | Lyrics | EQ]
-[Mini player collapses to nav-adjacent bar]
-```
-
-## 9. UI States
-
-All major screens implement:
-- **Loading:** skeleton/shimmer on G1 cards.
-- **Empty:** illustration/icon + action CTA.
-- **Success/content:** normal data.
-- **Error:** message, reason, retry.
-- **Permission denied:** rationale + open settings.
-- **Offline:** local content still available; online actions disabled.
-- **Unsupported source/codec:** explicit capability message.
-- **No search results:** clear query suggestion.
-
-## 10. Motion & Interaction
-
-- Tab switch: 200-250ms fade/slide with shared backdrop continuity.
-- Glass surfaces: subtle scale/opacity on press (0.98), no excessive bounce.
-- Player controls auto-hide after 3-5s.
-- Progress/seek updates throttled to avoid recomposition storms.
-- Respect system "Reduce motion"/MUVI "Reduce effects".
-
-## 11. Accessibility
-
-- Dynamic type support; text does not truncate critical controls.
-- Contrast-safe overlays over artwork (scrim).
-- Focus order for DPAD/keyboard (future Android TV not in scope but no blockers).
-- Content descriptions for icon-only buttons.
-- Haptics optional and subtle.
-
-## 12. Performance Fallbacks
-
-| Condition | Fallback |
-|---|---|
-| API < 33 (no RuntimeShader lens) | Use blur/color filter only; no lens. |
-| Low GPU / jank detected | Disable lens, reduce blur radius, increase opaque tint. |
-| Video playback active | Disable expensive backdrop effects behind player controls except static scrim. |
-| Power saver | Reduce animations/effects. |
-
-## 13. Implementation Mapping (Phase 1+)
-
-Design-system module to expose:
-- `MuviGlassSurface`, `MuviGlassCard`, `MuviGlassBottomBar`, `MuviMiniPlayer`, `MuviTopBar`, `MuviSheet`, `MuviButton`, `MuviIconButton`, `MuviProgress`, `MuviEmptyState`.
-- Tokens in `design-system/theme` and `design-system/backdrop`.
-- No direct Backdrop calls from feature modules except through design-system wrappers.
+### Video Player (`VideoPlayerScreen.kt`)
+- Edge-to-edge Media3 `PlayerView` with dark translucent scrim overlay, white transport icons, `Accent` primary play button, subtitle/audio track/speed selectors, and gesture brightness/volume/seek controls.

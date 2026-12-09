@@ -1,27 +1,42 @@
-﻿package com.muvi.feature.library
+package com.muvi.feature.library
 
 import android.content.Intent
 import android.net.Uri
+import android.os.StatFs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,29 +45,66 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.model.LibraryItem
 import com.muvi.core.model.MediaKind
 import com.muvi.core.model.SourceType
 import com.muvi.core.permissions.hasPermission
+import com.muvi.designsystem.components.MuviCirclePlayButton
 import com.muvi.designsystem.components.MuviEmptyState
-import com.muvi.designsystem.components.MuviGlassCard
-import com.muvi.designsystem.components.MuviListRow
-import com.muvi.designsystem.components.MuviPrimaryButton
+import com.muvi.designsystem.components.MuviGradientProgressBar
+import com.muvi.designsystem.components.MuviMediaThumbnail
+import com.muvi.designsystem.components.MuviPermissionBanner
+import com.muvi.designsystem.components.MuviSearchBar
 import com.muvi.designsystem.components.MuviSecondaryButton
-import com.muvi.designsystem.components.MuviSectionHeader
-import com.muvi.designsystem.components.MuviSectionTitle
-import com.muvi.designsystem.components.MuviStatChip
+import com.muvi.designsystem.components.MuviSegmentedTabs
+import com.muvi.designsystem.components.rememberDerivedBackground
+import com.muvi.designsystem.theme.MuviColors
+import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.designsystem.theme.MuviSpacing
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-private enum class LibraryFilter(val label: String) { ALL("All"), VIDEOS("Videos"), MUSIC("Music"), DOWNLOADS("Downloads") }
+private val LibraryShellTop = Color(0xFFEDE5FF)
+private val LibraryShellBottom = Color(0xFFFAF7FF)
 
+private enum class LibraryFilter(val label: String) {
+    ALL("All"),
+    DOWNLOADS("Downloads"),
+    VIDEOS("Videos"),
+    MUSIC("Music"),
+    AUDIO("Audio"),
+    DOCUMENTS("Documents"),
+    OTHER("Other")
+}
+
+private enum class LibrarySort(val label: String) {
+    RECENT("Newest"),
+    NAME("Name"),
+    SIZE("Size")
+}
+
+/**
+ * The Library tab in the reference style. Same filters, search, sort, storage card and item
+ * actions as before. Only the look changed: lavender shell, white cards, pill tabs, date groups.
+ */
 @Composable
 fun LibraryScreen(
     repository: MediaRepository,
@@ -63,16 +115,25 @@ fun LibraryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<LibraryItem>>(emptyList()) }
-    var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
+    var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
+
     val videoPerm = repository.requiredVideoPermission()
     val audioPerm = repository.requiredAudioPermission()
     var hasVideo by remember { mutableStateOf(context.hasPermission(videoPerm)) }
     var hasAudio by remember { mutableStateOf(context.hasPermission(audioPerm)) }
 
     fun refresh() = scope.launch {
-        if (hasVideo) repository.scanVideos()
-        if (hasAudio) repository.scanMusic()
+        items = repository.library()
+        coroutineScope {
+            val videoScan = if (hasVideo) async { repository.scanVideos() } else null
+            val audioScan = if (hasAudio) async { repository.scanMusic() } else null
+            videoScan?.await()
+            audioScan?.await()
+        }
         items = repository.library()
     }
 
@@ -84,15 +145,44 @@ fun LibraryScreen(
 
     LaunchedEffect(hasVideo, hasAudio) { refresh() }
 
-    val videos = items.count { it.kind == MediaKind.VIDEO }
-    val music = items.count { it.kind == MediaKind.MUSIC || it.kind == MediaKind.AUDIO }
-    val downloads = items.count { it.source == SourceType.DOWNLOAD }
-    val shown = items.filter {
-        when (filter) {
-            LibraryFilter.ALL -> true
-            LibraryFilter.VIDEOS -> it.kind == MediaKind.VIDEO
-            LibraryFilter.MUSIC -> it.kind == MediaKind.MUSIC || it.kind == MediaKind.AUDIO
-            LibraryFilter.DOWNLOADS -> it.source == SourceType.DOWNLOAD
+    val shown by rememberDerivedBackground(emptyList<LibraryItem>(), items, filter, sort, query) {
+        val base = items.filter {
+            when (filter) {
+                LibraryFilter.ALL -> true
+                LibraryFilter.DOWNLOADS -> it.source == SourceType.DOWNLOAD
+                LibraryFilter.VIDEOS -> it.kind == MediaKind.VIDEO
+                LibraryFilter.MUSIC -> it.kind == MediaKind.MUSIC
+                LibraryFilter.AUDIO -> it.kind == MediaKind.AUDIO
+                LibraryFilter.DOCUMENTS -> it.kind == MediaKind.DOCUMENT
+                LibraryFilter.OTHER -> it.kind == MediaKind.OTHER
+            }
+        }
+        val searched = if (query.isBlank()) base else base.filter {
+            it.title.contains(query, ignoreCase = true)
+        }
+        when (sort) {
+            LibrarySort.RECENT -> searched.sortedByDescending { it.dateAdded }
+            LibrarySort.NAME -> searched.sortedBy { it.title.lowercase() }
+            LibrarySort.SIZE -> searched.sortedByDescending { it.sizeBytes }
+        }
+    }
+
+    val grouped by rememberDerivedBackground(emptyList<Pair<String, List<LibraryItem>>>(), shown) {
+        shown.groupBy { dateLabel(it.dateAdded) }.toList()
+    }
+
+    val storage by rememberDerivedBackground(StorageEstimate(), items) {
+        val used = items.sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        val total = runCatching { StatFs(context.filesDir.absolutePath) }.getOrNull()
+            ?.totalBytes?.coerceAtLeast(1L) ?: (16L * 1024L * 1024L * 1024L)
+        StorageEstimate(used, total)
+    }
+
+    fun play(item: LibraryItem) {
+        when (item.kind) {
+            MediaKind.VIDEO -> onPlayVideo(item.id)
+            MediaKind.MUSIC, MediaKind.AUDIO -> onPlayAudioUri(item.uri, item.title)
+            else -> selected = item
         }
     }
 
@@ -100,6 +190,7 @@ fun LibraryScreen(
         val item = selected!!
         AlertDialog(
             onDismissRequest = { selected = null },
+            containerColor = MuviColors.Surface,
             confirmButton = {
                 TextButton(onClick = {
                     when (item.kind) {
@@ -111,70 +202,290 @@ fun LibraryScreen(
                 }) { Text("Open") }
             },
             dismissButton = { TextButton(onClick = { selected = null }) { Text("Close") } },
-            title = { Text(item.title) },
+            title = { Text(item.title, color = MuviColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
-                androidx.compose.foundation.layout.Column {
-                    Text("${item.kind.name.lowercase().replaceFirstChar { it.uppercase() }} • ${item.source.name.lowercase().replaceFirstChar { it.uppercase() }}")
+                Column {
+                    Text(
+                        text = "${formatEnum(item.kind.name)} • ${formatEnum(item.source.name)}" +
+                            if (item.sizeBytes > 0L) " • ${formatSize(item.sizeBytes)}" else "",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MuviColors.TextSecondary
+                    )
                     Spacer(Modifier.height(8.dp))
-                    Text(item.uri, maxLines = 3)
-                    Spacer(Modifier.height(12.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MuviSecondaryButton(onClick = {
-                            scope.launch {
-                                // only delete local app-downloaded files we own
-                                if (item.source == SourceType.DOWNLOAD) runCatching { File(Uri.parse(item.uri).path ?: "").takeIf { f -> f.exists() && f.absolutePath.contains("com.muvi.player") }?.delete() }
-                                repository.deleteMedia(item.id)
-                                selected = null
-                                refresh()
+                    Text(item.uri, style = MaterialTheme.typography.bodySmall, color = MuviColors.TextMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(14.dp))
+                    MuviSecondaryButton(onClick = {
+                        scope.launch {
+                            // Only delete local app-downloaded files we own
+                            if (item.source == SourceType.DOWNLOAD) {
+                                runCatching {
+                                    File(Uri.parse(item.uri).path ?: "")
+                                        .takeIf { f -> f.exists() && f.absolutePath.contains("com.muvi.player") }
+                                        ?.delete()
+                                }
                             }
-                        }) { androidx.compose.material3.Icon(Icons.Outlined.DeleteOutline, null); Spacer(Modifier.padding(4.dp)); Text("Remove from library") }
+                            repository.deleteMedia(item.id)
+                            selected = null
+                            refresh()
+                        }
+                    }) {
+                        Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Remove from library")
                     }
                 }
             }
         )
     }
 
-    LazyColumn(modifier = modifier.fillMaxSize().padding(horizontal = MuviSpacing.md), verticalArrangement = Arrangement.spacedBy(MuviSpacing.md)) {
-        item { Spacer(Modifier.height(MuviSpacing.sm)) }
-        item { MuviSectionTitle("Library", "Scanned local media and MUVI-managed items.") }
-        item { MuviSectionHeader("Collections") }
-        item {
-            MuviGlassCard {
-                MuviListRow(Icons.Outlined.VideoLibrary, "Videos", "$videos item(s)")
-                MuviListRow(Icons.Outlined.AudioFile, "Music & audio", "$music item(s)")
-                MuviListRow(Icons.Outlined.Download, "Downloads", "$downloads item(s)")
-                MuviListRow(Icons.Outlined.Description, "Documents", "Document indexing comes later")
-                MuviListRow(Icons.Outlined.Folder, "All files", "File browser comes later")
-                if (!hasVideo || !hasAudio) {
-                    Spacer(Modifier.height(MuviSpacing.sm))
-                    MuviPrimaryButton(onClick = { val perms = buildList { if (!hasVideo) add(videoPerm); if (!hasAudio && audioPerm != videoPerm) add(audioPerm) }.distinct().toTypedArray(); launcher.launch(perms) }) { Text("Allow media access") }
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(LibraryShellTop, LibraryShellBottom)))
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = 10.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                LibraryHeader(
+                    count = items.size,
+                    sortLabel = sort.label,
+                    searchOpen = showSearch,
+                    onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
+                    onCycleSort = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] },
+                )
+            }
+
+            if (showSearch) {
+                item {
+                    MuviSearchBar(query = query, onQueryChange = { query = it }, placeholder = "Search downloads & library")
                 }
             }
-        }
-        item { MuviSectionHeader("Browse") }
-        item {
-            MuviGlassCard {
-                Row(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm), modifier = Modifier.fillMaxWidth()) {
-                    LibraryFilter.entries.forEach { f ->
-                        MuviStatChip(if (filter == f) "• ${f.label}" else f.label, modifier = Modifier.clickable { filter = f })
+
+            item {
+                val primaryTabs = listOf(LibraryFilter.ALL, LibraryFilter.VIDEOS, LibraryFilter.MUSIC, LibraryFilter.DOWNLOADS)
+                val primaryIndex = primaryTabs.indexOf(filter).takeIf { it >= 0 } ?: 0
+                MuviSegmentedTabs(
+                    tabs = listOf("All", "Videos", "MP3", "Saved"),
+                    selectedIndex = primaryIndex,
+                    onSelect = { idx -> filter = primaryTabs[idx] }
+                )
+            }
+
+            item { StorageCard(storage = storage) }
+
+            if (!hasVideo || !hasAudio) {
+                item {
+                    MuviPermissionBanner(
+                        icon = Icons.Outlined.Folder,
+                        title = "Scan device media",
+                        message = "Grant video and audio permissions to populate your full library.",
+                        buttonLabel = "Grant media access",
+                        onGrantClick = { launcher.launch(arrayOf(videoPerm, audioPerm)) }
+                    )
+                }
+            }
+
+            if (shown.isEmpty()) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MuviColors.Surface)
+                            .border(1.dp, MuviColors.BorderSubtle, RoundedCornerShape(20.dp)),
+                    ) {
+                        MuviEmptyState(
+                            icon = Icons.Outlined.Folder,
+                            title = "No items in ${filter.label}",
+                            message = "Scanned media and MUVI downloads will appear here."
+                        )
+                    }
+                }
+            } else {
+                grouped.forEach { (label, list) ->
+                    item(key = "d-$label") { LibraryDateHeader(label) }
+                    items(list, key = { it.id }) { item ->
+                        LibraryCard(item = item, onClick = { selected = item }, onPlay = { play(item) })
                     }
                 }
             }
         }
-        item { MuviSectionHeader(if (shown.isEmpty()) "Status" else "Items (${shown.size})") }
-        if (shown.isEmpty()) {
-            item { MuviGlassCard { MuviEmptyState(Icons.Outlined.Folder, "No items", if (hasVideo || hasAudio) "Nothing in this filter yet." else "Grant media access to scan local videos and music.") } }
-        } else {
-            items(shown.take(50), key = { it.id }) { item ->
-                MuviGlassCard(modifier = Modifier.clickable { selected = item }) {
-                    MuviListRow(
-                        when (item.kind) { MediaKind.VIDEO -> Icons.Outlined.VideoLibrary; MediaKind.MUSIC, MediaKind.AUDIO -> Icons.Outlined.AudioFile; else -> Icons.Outlined.Description },
-                        item.title,
-                        "${item.kind.name.lowercase().replaceFirstChar { it.uppercase() }} • ${item.source.name.lowercase().replaceFirstChar { it.uppercase() }}"
-                    )
-                }
-            }
-        }
-        item { Spacer(Modifier.height(120.dp)) }
     }
 }
+
+private data class StorageEstimate(val usedBytes: Long = 0L, val totalBytes: Long = 1L)
+
+@Composable
+private fun LibraryHeader(
+    count: Int,
+    sortLabel: String,
+    searchOpen: Boolean,
+    onToggleSearch: () -> Unit,
+    onCycleSort: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(MuviColors.HeroGradient),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Outlined.Folder, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                "Library",
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MuviColors.TextPrimary,
+                maxLines = 1,
+            )
+            Text(
+                "$count items · $sortLabel",
+                style = MaterialTheme.typography.labelSmall,
+                color = MuviColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        LibraryCircleAction(
+            icon = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+            description = "Search library",
+            onClick = onToggleSearch,
+        )
+        Spacer(Modifier.width(7.dp))
+        LibraryCircleAction(
+            icon = Icons.AutoMirrored.Outlined.Sort,
+            description = "Sort library",
+            onClick = onCycleSort,
+        )
+    }
+}
+
+@Composable
+private fun LibraryCircleAction(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .background(MuviColors.Surface)
+            .border(1.dp, MuviColors.BorderSubtle, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(icon, contentDescription = description, tint = MuviColors.TextPrimary, modifier = Modifier.size(18.dp))
+    }
+}
+
+@Composable
+private fun StorageCard(storage: StorageEstimate) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MuviColors.Surface)
+            .border(1.dp, MuviColors.BorderSubtle, shape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Storage used",
+                style = MaterialTheme.typography.titleSmall,
+                color = MuviColors.TextPrimary,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                "${formatSize(storage.usedBytes)} of ${formatSize(storage.totalBytes)}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MuviColors.TextSecondary,
+            )
+        }
+        Spacer(Modifier.height(9.dp))
+        MuviGradientProgressBar(
+            progress = (storage.usedBytes.toFloat() / storage.totalBytes.toFloat()).coerceIn(0.02f, 1f),
+            height = 6.dp
+        )
+    }
+}
+
+@Composable
+private fun LibraryDateHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MuviColors.TextSecondary,
+        modifier = Modifier.padding(top = 6.dp, bottom = 1.dp),
+    )
+}
+
+@Composable
+private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Unit) {
+    val icon = when (item.kind) {
+        MediaKind.VIDEO -> Icons.Outlined.VideoLibrary
+        MediaKind.MUSIC, MediaKind.AUDIO -> Icons.Outlined.AudioFile
+        MediaKind.DOCUMENT -> Icons.Outlined.Description
+        MediaKind.OTHER -> Icons.Outlined.Download
+    }
+    val isVideo = item.kind == MediaKind.VIDEO
+    val isAudio = item.kind == MediaKind.MUSIC || item.kind == MediaKind.AUDIO
+    val shape = RoundedCornerShape(18.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(MuviColors.Surface)
+            .border(1.dp, MuviColors.BorderSubtle, shape)
+            .clickable(onClick = onClick)
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MuviMediaThumbnail(
+            uri = item.uri,
+            isVideo = isVideo,
+            fallbackIcon = icon,
+            fallbackBrush = if (isAudio) MuviColors.AudioGradient else MuviColors.VideoGradient,
+            modifier = Modifier.size(62.dp),
+            cornerRadius = MuviRadius.sm
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MuviColors.TextPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = listOfNotNull(
+                    formatEnum(item.kind.name),
+                    formatSize(item.sizeBytes).takeIf { item.sizeBytes > 0L }
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.labelSmall,
+                color = MuviColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        MuviCirclePlayButton(onClick = onPlay)
+    }
+}
+
+private fun formatEnum(raw: String): String =
+    raw.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+
+private fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / (1024.0 * 1024.0))
+    else -> "${bytes / 1024} KB"
+}
+
+private fun dateLabel(epochMs: Long): String =
+    SimpleDateFormat("MMM d, yyyy", Locale.US).format(Date(epochMs))

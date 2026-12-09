@@ -1,0 +1,208 @@
+package com.muvi.feature.downloader.engine
+
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
+import org.json.JSONObject
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Inspection and collection discovery. Single items are inspected once with `-J`; collections are
+ * discovered with bounded flat pages streamed line by line. Every run inside this class is owned by a
+ * session id, so cancelling an inspection destroys exactly its process.
+ */
+class Inspector(private val engine: MediaEngine) {
+    private val lock = Any()
+    private val cache = LinkedHashMap<String, Pair<InspectResult, Long>>()
+    private val cancelled: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    private fun key(url: String): String =
+        MessageDigest.getInstance("SHA-256").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    fun cancel(session: String) {
+        cancelled += session
+        runCatching { YoutubeDL.getInstance().destroyProcessById(session) }
+    }
+
+    fun invalidate() {
+        synchronized(lock) { cache.clear() }
+    }
+
+    fun inspect(input: String, session: String, timeoutMs: Long = 45_000): InspectResult {
+        val url = Providers.validateUrl(input)
+        synchronized(lock) {
+            cache[url]?.takeIf { System.currentTimeMillis() - it.second < CACHE_MS }?.let { return it.first }
+        }
+        val result = try {
+            if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, timeoutMs) else inspectMediaFirst(url, session, timeoutMs)
+        } catch (error: Exception) {
+            cancelled.remove(session)
+            throw error
+        }
+        cancelled.remove(session)
+        synchronized(lock) {
+            while (cache.size >= 50) cache.remove(cache.keys.first())
+            cache[url] = result to System.currentTimeMillis()
+        }
+        return result
+    }
+
+    private fun inspectGalleryFirst(url: String, session: String, timeoutMs: Long): InspectResult = try {
+        inspectPhotos(url, session)
+    } catch (error: Exception) {
+        if (cancelled.contains(session)) throw error
+        try { inspectMedia(url, session, timeoutMs) } catch (_: Exception) { throw error }
+    }
+
+    private fun inspectMediaFirst(url: String, session: String, timeoutMs: Long): InspectResult = try {
+        inspectMedia(url, session, timeoutMs)
+    } catch (error: Exception) {
+        if (cancelled.contains(session)) throw error
+        if (error.message?.contains("cancelled", true) == true) throw error
+        // The download engine found no video: its photos, if any.
+        try { inspectPhotos(url, session) } catch (_: Exception) { throw error }
+    }
+
+    private fun inspectMedia(url: String, session: String, timeoutMs: Long): InspectResult {
+        val request = request(url).apply {
+            addOption("--dump-single-json")
+            addOption("--no-playlist")
+            addOption("--flat-playlist")
+            addOption("--playlist-end", "1")
+        }
+        val text = execute(request, session, timeoutMs)
+        val start = text.indexOf('{')
+        val end = text.lastIndexOf('}')
+        check(start in 0 until end) { "This link didn't return any media." }
+        val info = JSONObject(text.substring(start, end + 1))
+        if (Formats.isCollection(info)) return InspectResult.Collection(url, info.optString("title").takeIf { it.isNotBlank() })
+        return InspectResult.Media(Formats.mediaInfo(url, info))
+    }
+
+    private fun inspectPhotos(url: String, session: String): InspectResult {
+        val listing = engine.galleryEngine.inspect(url, cancelled = { cancelled.contains(session) })
+        check(!cancelled.contains(session)) { "Inspection cancelled. Ready items are kept." }
+        val post = GalleryRead.read(listing, url)
+            ?: throw IllegalStateException("This link has no downloadable video or images.")
+        engine.photoCache[url] = post
+        return InspectResult.Media(PhotoPosts.media(post, url))
+    }
+
+    fun cachedPost(url: String): GalleryRead.Post? = engine.photoCache[url]
+
+    private fun request(url: String): YoutubeDLRequest = YoutubeDLRequest(url).apply {
+        addOption("--ignore-config")
+        addOption("--no-warnings")
+        ArgsPolicy.engineCache(engine.cacheDir).forEach { option ->
+            if (option.value == null) addOption(option.name) else addOption(option.name, option.value)
+        }
+        cookiesFile()?.let { addOption("--cookies", it.absolutePath) }
+    }
+
+    private fun cookiesFile(): File? = engine.cookiesFile.takeIf { it.isFile }
+
+    /** Runs one request with a deadline; returns its stdout. */
+    private fun execute(request: YoutubeDLRequest, session: String, timeoutMs: Long, onLine: ((String) -> Unit)? = null): String {
+        engine.engineTools.ensureReady()
+        val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+        val watchdog = Thread {
+            try {
+                val end = System.currentTimeMillis() + timeoutMs
+                while (System.currentTimeMillis() < end && !finished.get() && !cancelled.contains(session)) Thread.sleep(150)
+                if (!finished.get() && !cancelled.contains(session)) {
+                    timedOut += session
+                    runCatching { YoutubeDL.getInstance().destroyProcessById(session) }
+                }
+            } catch (_: InterruptedException) {
+                // The request finished first: nothing to watch any more.
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        try {
+            val response = YoutubeDL.getInstance().execute(request, session) { _, _, line -> onLine?.invoke(line) }
+            if (cancelled.contains(session)) throw IllegalStateException("Inspection cancelled. Ready items are kept.")
+            if (timedOut.remove(session)) throw IllegalStateException("Reading this link timed out. Try again.")
+            return response.out
+        } finally {
+            finished.set(true)
+            watchdog.interrupt()
+        }
+    }
+
+    private val timedOut: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /** Streams a collection's entries; the callback runs on this thread as the engine prints them. */
+    fun discover(input: String, session: String, start: Int, end: Int, onEntry: (PlaylistEntry) -> Unit): PlaylistDiscovery {
+        val url = Providers.validateUrl(input)
+        require(start >= 1 && end >= start && end - start < 1000) { "Choose a valid playlist range." }
+        val entries = LinkedHashMap<String, PlaylistEntry>()
+        var title: String? = null
+        var truncated = false
+        var position = start - 1
+        var state = "completed"
+        var error: String? = null
+
+        val request = request(url).apply {
+            addOption("--flat-playlist")
+            addOption("--lazy-playlist")
+            addOption("--dump-json")
+            addOption("--playlist-start", start.toString())
+            addOption("--playlist-end", (end + 1).toString())
+        }
+        try {
+            execute(request, session, PAGE_DEADLINE_MS) { line ->
+                if (!line.trimStart().startsWith("{")) return@execute
+                val info = runCatching { JSONObject(line) }.getOrNull() ?: return@execute
+                position = info.optInt("playlist_index", position + 1).takeIf { it > position } ?: (position + 1)
+                if (position > end) { truncated = true; return@execute }
+                if (title == null) {
+                    title = listOf("playlist_title", "playlist", "title").firstNotNullOfOrNull { key ->
+                        info.optString(key, "").takeIf { it.isNotBlank() && info.has(key) }
+                    }
+                }
+                val entryUrl = entryUrl(info) ?: return@execute
+                if (entries.containsKey(entryUrl)) return@execute
+                val rawTitle = info.optString("title", "").take(300).ifBlank { null }
+                val uploader = listOf("channel", "uploader", "creator").firstNotNullOfOrNull { key ->
+                    info.optString(key, "").takeIf { it.isNotBlank() }
+                }
+                val duration = info.optDouble("duration", 0.0).takeIf { it.isFinite() && it > 0 }
+                val unavailable = when {
+                    rawTitle == null -> "Unavailable"
+                    rawTitle.startsWith("[Private", true) -> "Private video"
+                    rawTitle.startsWith("[Deleted", true) -> "Deleted video"
+                    else -> null
+                }
+                val entry = PlaylistEntry(entryUrl, rawTitle, Formats.thumbnail(info), uploader, duration, position, unavailable)
+                entries[entryUrl] = entry
+                onEntry(entry)
+            }
+        } catch (failure: Exception) {
+            val message = failure.message.orEmpty()
+            state = if (message.contains("cancelled", true)) "cancelled" else "failed"
+            error = if (message.contains("timed out", true)) "Loading stopped after ${PAGE_DEADLINE_MS / 1000} s. Loaded items are kept."
+            else if (state == "cancelled") "Loading cancelled. Loaded items are kept."
+            else ErrorMessages.friendly(message)
+        }
+        val all = entries.values.sortedBy { it.position }
+        if (all.isEmpty() && state == "completed") { state = "failed"; error = "No downloadable items were found in this collection." }
+        return PlaylistDiscovery(session, url, title, all, state, error, truncated)
+    }
+
+    private fun entryUrl(entry: JSONObject): String? {
+        listOf("url", "webpage_url").forEach { key ->
+            val value = entry.optString(key, "")
+            if (value.startsWith("http://") || value.startsWith("https://")) return runCatching { Providers.validateUrl(value) }.getOrNull()
+        }
+        val id = entry.optString("id", "")
+        if (entry.optString("ie_key", "").startsWith("Youtube") && id.matches(Regex("[A-Za-z0-9_-]{11}"))) {
+            return "https://www.youtube.com/watch?v=$id"
+        }
+        return null
+    }
+
+    companion object {
+        const val CACHE_MS = 10 * 60_000L
+        const val PAGE_DEADLINE_MS = 60_000L
+    }
+}

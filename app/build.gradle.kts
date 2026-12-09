@@ -29,7 +29,11 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        // yt-dlp/ffmpeg ship as native executables that are unpacked and run at runtime.
+        jniLibs { useLegacyPackaging = true }
+    }
 }
 
 dependencies {
@@ -41,7 +45,6 @@ dependencies {
     implementation(project(":design-system:theme"))
     implementation(project(":design-system:backdrop"))
     implementation(project(":design-system:components"))
-    implementation(project(":feature-home"))
     implementation(project(":feature-downloader"))
     implementation(project(":feature-video"))
     implementation(project(":feature-music"))

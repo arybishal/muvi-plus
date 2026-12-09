@@ -1,0 +1,70 @@
+package com.muvi.feature.downloader.engine
+
+import java.net.URI
+
+/** URL knowledge: validation, provider names and platform output folders. */
+object Providers {
+    private val http = Regex("^https?://", RegexOption.IGNORE_CASE)
+
+    /** The normalised http(s) link; throws [IllegalArgumentException] with the message the app shows. */
+    fun validateUrl(value: String): String {
+        val text = value.trim()
+        require(text.length in 8..4096 && http.containsMatchIn(text)) { "Paste a complete HTTP or HTTPS link." }
+        return text
+    }
+
+    /** Lower-case host without a leading "www." or "m."; empty when the text is not a URL. */
+    fun host(url: String): String = runCatching {
+        URI(url.trim()).host.orEmpty().lowercase().removePrefix("www.").removePrefix("m.")
+    }.getOrDefault("")
+
+    private val names = listOf(
+        "youtube.com" to "YouTube", "youtu.be" to "YouTube", "music.youtube.com" to "YouTube Music",
+        "tiktok.com" to "TikTok", "facebook.com" to "Facebook", "fb.watch" to "Facebook",
+        "instagram.com" to "Instagram", "x.com" to "X", "twitter.com" to "X", "reddit.com" to "Reddit",
+        "vimeo.com" to "Vimeo", "soundcloud.com" to "SoundCloud", "twitch.tv" to "Twitch",
+        "pinterest.com" to "Pinterest", "tumblr.com" to "Tumblr", "dailymotion.com" to "Dailymotion",
+        "bandcamp.com" to "Bandcamp", "bilibili.com" to "Bilibili", "imgur.com" to "Imgur",
+        "spotify.com" to "Spotify", "deezer.com" to "Deezer", "music.apple.com" to "Apple Music",
+    )
+
+    /** Human provider name for a link, preferring the extractor the engine reported. */
+    fun name(url: String, extractor: String? = null): String {
+        val host = host(url)
+        names.firstOrNull { (domain, _) -> host == domain || host.endsWith(".$domain") }?.let { return it.second }
+        extractor?.takeIf { it.isNotBlank() }?.let { key ->
+            names.firstOrNull { (domain, _) -> key.lowercase().contains(domain.substringBefore('.')) }?.let { return it.second }
+            return prettyKey(key)
+        }
+        return prettyKey(host.substringBefore('.').ifBlank { "Link" })
+    }
+
+    private fun prettyKey(value: String): String =
+        value.replace("_", " ").replace("-", " ").trim().split(' ').filter { it.isNotBlank() }
+            .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+
+    /** Platform output folder name. */
+    fun folder(url: String): String = safeName(name(url))
+
+    private val illegal = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+
+    /** A file/folder name that is safe on every file system. */
+    fun safeName(value: String, max: Int = 80): String =
+        value.replace(illegal, " ").replace(Regex("\\s+"), " ").trim().trim('.').take(max).ifBlank { "download" }
+
+    /** Hosts whose posts are mostly images: the gallery engine reads them first. */
+    fun isGalleryHost(url: String): Boolean = host(url) in setOf(
+        "instagram.com", "pinterest.com", "x.com", "twitter.com", "tumblr.com",
+        "flickr.com", "imgur.com", "deviantart.com", "reddit.com",
+    )
+
+    fun isYouTubeHost(url: String): Boolean = host(url) in setOf("youtube.com", "youtu.be", "music.youtube.com")
+
+    /** Links that are always collections; the engine still trusts the extractor's own _type for everything else. */
+    fun isCollectionUrl(url: String): Boolean {
+        val host = host(url)
+        return url.contains("/playlist") || url.contains("list=") || url.contains("/sets/") ||
+            (isYouTubeHost(url) && (url.contains("/@") || url.contains("/channel/") || url.contains("/c/"))) ||
+            (host == "soundcloud.com" && url.contains("/sets/"))
+    }
+}

@@ -4,5 +4,6 @@ dependencies { implementation(project(":core:common")); implementation(project("
     implementation(project(":core:data"))
     implementation(project(":core:permissions")); implementation(project(":design-system:theme")); implementation(project(":design-system:components")); implementation(platform(libs.androidx.compose.bom)); implementation(libs.androidx.ui); implementation(libs.androidx.ui.graphics); implementation(libs.androidx.ui.tooling.preview); implementation(libs.androidx.material3); implementation(libs.androidx.material.icons); implementation(libs.androidx.lifecycle.viewmodel.compose); implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.activity.compose)
-    implementation(libs.androidx.media3.exoplayer)
-    implementation(libs.androidx.media3.ui) }
+    implementation(libs.libvlc)
+    // Network shares: FTP/FTPS, SFTP and SMB browsing.
+    implementation(libs.commons.net); implementation(libs.jsch); implementation(libs.jcifs.ng) }

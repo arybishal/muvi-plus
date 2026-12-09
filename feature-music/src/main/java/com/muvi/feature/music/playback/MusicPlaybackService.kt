@@ -11,6 +11,7 @@ class MusicPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        AudioEffectsManager.attachContext(this)
         val exo = ExoPlayer.Builder(this).build()
         exo.addListener(object : Player.Listener {
             override fun onAudioSessionIdChanged(audioSessionId: Int) {
