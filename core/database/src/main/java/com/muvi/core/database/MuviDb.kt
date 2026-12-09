@@ -120,7 +120,7 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
         }, SQLiteDatabase.CONFLICT_IGNORE)
         writableDatabase.execSQL(
             "UPDATE media_items SET title=?, mime=?, size=?, duration=?, date_added=?, folder=? WHERE id=?",
-            arrayOf(v.title, v.mimeType, v.sizeBytes, v.durationMs, v.dateAdded, v.folder, v.id)
+            arrayOf<Any?>(v.title, v.mimeType, v.sizeBytes, v.durationMs, v.dateAdded, v.folder, v.id)
         )
     }
     suspend fun upsertMusic(m: MusicItem) = withContext(Dispatchers.IO) {
@@ -145,7 +145,7 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
                 }, SQLiteDatabase.CONFLICT_IGNORE)
                 db.execSQL(
                     "UPDATE media_items SET title=?, mime=?, size=?, duration=?, date_added=?, folder=? WHERE id=?",
-                    arrayOf(v.title, v.mimeType, v.sizeBytes, v.durationMs, v.dateAdded, v.folder, v.id)
+                    arrayOf<Any?>(v.title, v.mimeType, v.sizeBytes, v.durationMs, v.dateAdded, v.folder, v.id)
                 )
             }
             db.setTransactionSuccessful()
@@ -188,11 +188,11 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
         writableDatabase.execSQL("UPDATE downloads SET state=?, error=? WHERE id=?", arrayOf(state.name, error, id))
     }
     suspend fun updateDownloadProgress(id: String, bytes: Long, total: Long?, state: DownloadState) = withContext(Dispatchers.IO) {
-        writableDatabase.execSQL("UPDATE downloads SET bytes_downloaded=?, total_bytes=?, state=?, error=NULL WHERE id=?", arrayOf(bytes, total, state.name, id))
+        writableDatabase.execSQL("UPDATE downloads SET bytes_downloaded=?, total_bytes=?, state=?, error=NULL WHERE id=?", arrayOf<Any?>(bytes, total, state.name, id))
     }
     suspend fun completeDownload(id: String, outputUri: String, fileName: String, kind: MediaKind, size: Long) = withContext(Dispatchers.IO) {
         writableDatabase.execSQL("UPDATE downloads SET state=?, output_uri=?, file_name=?, kind=?, bytes_downloaded=?, total_bytes=?, error=NULL WHERE id=?",
-            arrayOf(DownloadState.COMPLETED.name, outputUri, fileName, kind.name, size, size, id))
+            arrayOf<Any?>(DownloadState.COMPLETED.name, outputUri, fileName, kind.name, size, size, id))
     }
     /** Stores what the engine learned about the link: real title, playlist folder and entry count. */
     suspend fun updateDownloadInfo(id: String, fileName: String, folder: String?, entryCount: Int?) = withContext(Dispatchers.IO) {
@@ -251,7 +251,7 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
         }
     }
     suspend fun saveVideoProgress(id: String, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
-        writableDatabase.execSQL("UPDATE media_items SET position_ms=?, duration_seen_ms=? WHERE id=?", arrayOf(positionMs, durationMs, id))
+        writableDatabase.execSQL("UPDATE media_items SET position_ms=?, duration_seen_ms=? WHERE id=?", arrayOf<Any?>(positionMs, durationMs, id))
     }
     suspend fun music(): List<MusicItem> = withContext(Dispatchers.IO) {
         readableDatabase.rawQuery("SELECT id,title,artist,album,uri,duration,date_added,mime,genre FROM media_items WHERE type='MUSIC' ORDER BY date_added DESC", null).use { c ->
@@ -489,8 +489,8 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
         if (index < 0 || swapWith !in rows.indices) return@withContext
         val (otherId, otherPos) = rows[swapWith]
         val thisPos = rows[index].second
-        writableDatabase.execSQL("UPDATE video_playlist_items SET position=? WHERE playlist_id=? AND video_id=?", arrayOf(otherPos, playlistId, videoId))
-        writableDatabase.execSQL("UPDATE video_playlist_items SET position=? WHERE playlist_id=? AND video_id=?", arrayOf(thisPos, playlistId, otherId))
+        writableDatabase.execSQL("UPDATE video_playlist_items SET position=? WHERE playlist_id=? AND video_id=?", arrayOf<Any?>(otherPos, playlistId, videoId))
+        writableDatabase.execSQL("UPDATE video_playlist_items SET position=? WHERE playlist_id=? AND video_id=?", arrayOf<Any?>(thisPos, playlistId, otherId))
     }
 
     suspend fun videoPlaylistItems(playlistId: String): List<VideoItem> = withContext(Dispatchers.IO) {

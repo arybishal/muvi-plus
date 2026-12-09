@@ -1,50 +1,58 @@
 ﻿package com.muvi.designsystem.theme
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
+/**
+ * MUVI colour tokens, resolved from the active theme.
+ *
+ * The app now wears the same clothes as its Music section: LastWave's theme
+ * (system light/dark, artwork colours, AMOLED) supplies the scheme, and these
+ * names map onto it. Every screen keeps using the old token names, so the whole
+ * app follows one palette instead of MUVI's fixed lavender one.
+ */
 object MuviColors {
-    // Light clean surfaces inspired by VidSnap reference
-    val Canvas = Color(0xFFF6F6FB)
-    val CanvasRaised = Color(0xFFFFFFFF)
-    val Surface = Color(0xFFFFFFFF)
-    val SurfaceElevated = Color(0xFFF0F0F8)
-    val CanvasDeep = Color(0xFFECECF5)
+    val Canvas: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
+    val CanvasRaised: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerLowest
+    val Surface: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+    val SurfaceElevated: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh
+    val CanvasDeep: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainer
 
-    // Borders
-    val Border = Color(0xFFE2E3EE)
-    val BorderSubtle = Color(0xFFEEEEF6)
+    val Border: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant
+    val BorderSubtle: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
 
-    // Restrained floating surface tokens
-    val Glass = Color(0xF5FFFFFF)
-    val GlassStrong = Color(0xFAFFFFFF)
-    val GlassBorder = Color(0xFFE5E6F0)
+    val Glass: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f)
+    val GlassStrong: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.99f)
+    val GlassBorder: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
 
-    // Text hierarchy
-    val TextPrimary = Color(0xFF161622)
-    val TextSecondary = Color(0xFF6B6E82)
-    val TextMuted = Color(0xFF9A9DB0)
+    val TextPrimary: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurface
+    val TextSecondary: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant
+    val TextMuted: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
 
-    // Vibrant Purple -> Pink -> Coral brand accents
-    val Accent = Color(0xFF7C5CFF)
-    val AccentPink = Color(0xFFEC4899)
-    val AccentCoral = Color(0xFFFF6B8B)
-    val AccentOrange = Color(0xFFFF8A5B)
-    val AccentPressed = Color(0xFF6444E8)
-    val AccentContainer = Color(0x1A7C5CFF)
-    val AccentDim = Color(0x1F7C5CFF)
+    val Accent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AccentPink: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
+    val AccentCoral: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
+    val AccentOrange: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondary
+    val AccentPressed: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AccentContainer: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primaryContainer
+    val AccentDim: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
 
-    // Semantic states
-    val Success = Color(0xFF16A34A)
-    val SuccessContainer = Color(0xFFE7F8EF)
-    val Warning = Color(0xFFD97706)
-    val Danger = Color(0xFFEF4444)
-    val Scrim = Color(0x80101018)
+    val Success: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
+    val SuccessContainer: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiaryContainer
+    val Warning: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondary
+    val Danger: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
+    val Scrim: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)
 
-    val HeroGradient = Brush.linearGradient(listOf(Color(0xFF7C5CFF), Color(0xFFEC4899)))
-    val VideoGradient = Brush.linearGradient(listOf(Color(0xFF7C5CFF), Color(0xFF5B6CFF)))
-    val AudioGradient = Brush.linearGradient(listOf(Color(0xFFFF5E7E), Color(0xFFFF8A5B)))
+    val HeroGradient: Brush @Composable @ReadOnlyComposable get() =
+        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.tertiary))
+    val VideoGradient: Brush @Composable @ReadOnlyComposable get() =
+        Brush.linearGradient(listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary))
+    val AudioGradient: Brush @Composable @ReadOnlyComposable get() =
+        Brush.linearGradient(listOf(MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.secondary))
 }
 
 object MuviSpacing {

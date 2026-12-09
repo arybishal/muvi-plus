@@ -92,14 +92,15 @@ fun MuviTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = MuviSpacing.sm, bottom = MuviSpacing.xs),
+            .padding(top = MuviSpacing.md, bottom = MuviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineMedium,
+                // Music-section header scale: one large focal title per screen.
+                style = MaterialTheme.typography.headlineLarge,
                 color = MuviColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

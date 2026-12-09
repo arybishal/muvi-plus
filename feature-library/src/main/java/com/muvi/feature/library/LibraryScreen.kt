@@ -82,8 +82,12 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val LibraryShellTop = Color(0xFFEDE5FF)
-private val LibraryShellBottom = Color(0xFFFAF7FF)
+// Follows the active theme (the Music section's palette) instead of a fixed
+// lavender wash.
+private val LibraryShellTop: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+private val LibraryShellBottom: Color
+    @Composable get() = MaterialTheme.colorScheme.background
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),

@@ -9,6 +9,7 @@ pluginManagement {
         }
         mavenCentral()
         gradlePluginPortal()
+        maven("https://jitpack.io")
     }
 }
 dependencyResolutionManagement {
@@ -16,6 +17,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven("https://jitpack.io")
     }
 }
 rootProject.name = "MUVI"
@@ -35,7 +37,8 @@ include(":design-system:backdrop")
 include(":design-system:components")
 include(":feature-downloader")
 include(":feature-video")
-include(":feature-music")
 include(":feature-library")
 include(":feature-settings")
 include(":core:data")
+include(":lastwave")
+include(":lastwave-usb")

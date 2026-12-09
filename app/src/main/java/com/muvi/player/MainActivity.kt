@@ -13,12 +13,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lastwave.app.ui.theme.LastWaveTheme
+import com.lastwave.app.ui.theme.ThemeViewModel
 import com.muvi.core.model.FeatureFlags
 import com.muvi.designsystem.theme.MuviTheme
 import com.muvi.player.ui.MuviRoot
+import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     private var frameTiming: FrameTimingMonitor? = null
 
@@ -36,16 +41,19 @@ class MainActivity : ComponentActivity() {
         val container = (application as MuviApp).container
         val sharedUrl = extractSharedUrl(intent)
         setContent {
+            // One theme for the whole app: the Music section supplies it.
+            val themeViewModel: ThemeViewModel = hiltViewModel()
+            val themeState by themeViewModel.uiState.collectAsStateWithLifecycle()
             val reduced by container.preferences.reducedEffectsFlow.collectAsStateWithLifecycle(initialValue = false)
             val resumePlayback by container.preferences.resumePlaybackFlow.collectAsStateWithLifecycle(initialValue = true)
             val wifiOnlyDownloads by container.preferences.wifiOnlyDownloadsFlow.collectAsStateWithLifecycle(initialValue = false)
             val featureFlags by container.preferences.featureFlagsFlow.collectAsStateWithLifecycle(initialValue = FeatureFlags())
             var shared by rememberSaveable { mutableStateOf(sharedUrl) }
             val scope = rememberCoroutineScope()
+            LastWaveTheme(themeState = themeState) {
             MuviTheme(reducedEffects = reduced) {
                 MuviRoot(
                     repository = container.mediaRepository,
-                    music = container.music,
                     downloads = container.downloads,
                     reducedEffects = reduced,
                     onSetReducedEffects = { enabled -> scope.launch { container.preferences.setReducedEffects(enabled) } },
@@ -58,6 +66,7 @@ class MainActivity : ComponentActivity() {
                     sharedUrl = shared,
                     onConsumeSharedUrl = { shared = null }
                 )
+            }
             }
         }
     }

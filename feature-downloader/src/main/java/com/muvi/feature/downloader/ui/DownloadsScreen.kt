@@ -95,8 +95,12 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
-private val ShellTop = Color(0xFFEDE5FF)
-private val ShellBottom = Color(0xFFFAF7FF)
+// Follows the active theme (the Music section's palette) instead of a fixed
+// lavender wash, so the screen looks the same in light, dark and artwork themes.
+private val ShellTop: Color
+    @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
+private val ShellBottom: Color
+    @Composable get() = MaterialTheme.colorScheme.background
 
 private enum class DownloadFilter(val label: String) { ALL("All"), ACTIVE("Active"), FINISHED("Complete"), FAILED("Failed") }
 
@@ -360,33 +364,28 @@ private data class QueueSections(val active: List<Job>, val attention: List<Job>
 
 @Composable
 private fun DownloadHeader(onSettings: () -> Unit) {
+    // Music-section header: one big title, a quiet line under it, actions on the right.
     Row(
-        modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = MuviSpacing.sm, bottom = MuviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier.size(42.dp).clip(CircleShape).background(MuviColors.HeroGradient),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(Icons.Rounded.Download, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
-        }
-        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                "Video Downloader",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                "Downloads",
+                style = MaterialTheme.typography.headlineLarge,
                 color = MuviColors.TextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                "Download from any platform instantly",
-                style = MaterialTheme.typography.labelSmall,
+                "Paste a link, download from any platform",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MuviColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.width(MuviSpacing.sm))
         CircleIconButton(icon = Icons.Rounded.Settings, description = "Download settings", onClick = onSettings)
     }
 }
