@@ -28,8 +28,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
+
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -235,8 +234,6 @@ fun VideoPlayerScreen(
     var speedHold by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(1f) }
     var spuDelayMs by remember { mutableLongStateOf(0L) }
-    var ambientTop by remember { mutableStateOf(Color(0xFF14141C)) }
-    var ambientBottom by remember { mutableStateOf(Color(0xFF14141C)) }
     val pendingTapToggle = remember { arrayOfNulls<Job>(1) }
 
     LaunchedEffect(activeId) { item = repository.video(activeId) }
@@ -482,24 +479,6 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(speed) { player.rate = speed }
-
-    // Ambient glow: sample the top and bottom edge colours of the current frame every few seconds
-    // and use them as the backdrop behind the letterboxed video.
-    LaunchedEffect(item?.id) {
-        val video = item ?: return@LaunchedEffect
-        while (true) {
-            if (player.isPlaying) {
-                val sampled = withContext(Dispatchers.IO) {
-                    sampleEdgeColors(context, video.uri, player.time.coerceAtLeast(0L) * 1000L)
-                }
-                if (sampled != null) {
-                    ambientTop = sampled.first
-                    ambientBottom = sampled.second
-                }
-            }
-            delay(8_000L)
-        }
-    }
     LaunchedEffect(subtitleDisabled) { if (subtitleDisabled) player.setSpuTrack(-1) }
 
     LaunchedEffect(item?.id, isPlaying) {
@@ -561,9 +540,6 @@ fun VideoPlayerScreen(
     val audioTracks = remember(trackTick) { audioTrackChoices(player) }
     val subtitleTracks = remember(trackTick, subtitleDisabled) { subtitleTrackChoices(player) }
 
-    val topGlow by animateColorAsState(ambientTop, tween(800), label = "ambientTop")
-    val bottomGlow by animateColorAsState(ambientBottom, tween(800), label = "ambientBottom")
-
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
@@ -588,22 +564,6 @@ fun VideoPlayerScreen(
                 player.scale = zoom
             },
             modifier = Modifier.fillMaxSize()
-        )
-
-        // Ambient glow drawn over the letterbox bands, clear in the middle so the video shows through.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to topGlow.copy(alpha = 0.85f),
-                        0.18f to topGlow.copy(alpha = 0.40f),
-                        0.36f to Color.Transparent,
-                        0.64f to Color.Transparent,
-                        0.82f to bottomGlow.copy(alpha = 0.40f),
-                        1f to bottomGlow.copy(alpha = 0.85f)
-                    )
-                )
         )
 
         // Gesture layer: tap toggles controls, double tap seeks, drag seeks or changes volume/brightness.
@@ -1622,41 +1582,6 @@ private fun trimmed(value: Float): String =
 
 private fun subtitleDelayLabel(delayMs: Long): String =
     if (delayMs == 0L) "No delay" else "${if (delayMs > 0L) "+" else "-"}${trimmed(abs(delayMs) / 1000f)}s right now"
-
-/** Average colour of the top and bottom edge of the frame at this position. */
-private fun sampleEdgeColors(context: Context, uri: String, positionUs: Long): Pair<Color, Color>? = runCatching {
-    val retriever = MediaMetadataRetriever()
-    try {
-        val parsed = Uri.parse(uri)
-        if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
-            retriever.setDataSource(parsed.path)
-        } else {
-            retriever.setDataSource(context, parsed)
-        }
-        val frame = if (Build.VERSION.SDK_INT >= 27) {
-            retriever.getScaledFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 32, 18)
-        } else {
-            retriever.getFrameAtTime(positionUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?.let { Bitmap.createScaledBitmap(it, 32, 18, true) }
-        } ?: return@runCatching null
-        fun edgeColor(y: Int): Color {
-            var red = 0L
-            var green = 0L
-            var blue = 0L
-            for (x in 0 until frame.width) {
-                val pixel = frame.getPixel(x, y)
-                red += android.graphics.Color.red(pixel)
-                green += android.graphics.Color.green(pixel)
-                blue += android.graphics.Color.blue(pixel)
-            }
-            val count = frame.width.coerceAtLeast(1)
-            return Color(android.graphics.Color.rgb((red / count).toInt(), (green / count).toInt(), (blue / count).toInt()))
-        }
-        edgeColor(0) to edgeColor(frame.height - 1)
-    } finally {
-        runCatching { retriever.release() }
-    }
-}.getOrNull()
 
 private fun gcd(a: Int, b: Int): Int = if (b == 0) a else gcd(b, a % b)
 
