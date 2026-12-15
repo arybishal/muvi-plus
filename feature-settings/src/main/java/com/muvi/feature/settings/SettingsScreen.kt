@@ -134,22 +134,6 @@ fun SettingsScreen(
             }
         }
 
-        item { MuviSectionHeader("Appearance") }
-        item {
-            MuviSurfaceCard(padding = 0.dp) {
-                MuviSettingsToggleRow(
-                    title = "Reduced visual effects",
-                    subtitle = "Use solid surfaces and disable transitions for lower-end devices.",
-                    checked = reducedEffects,
-                    onCheckedChange = onSetReducedEffects
-                )
-                MuviDivider()
-                Column(modifier = Modifier.padding(horizontal = MuviSpacing.md, vertical = 8.dp)) {
-                    MuviListRow(Icons.Outlined.Palette, "Theme", "Dark Cinematic (#090B10)")
-                }
-            }
-        }
-
         item { MuviSectionHeader("App update") }
         item {
             MuviSurfaceCard(padding = 12.dp) {

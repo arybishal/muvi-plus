@@ -29,18 +29,21 @@ class Inspector(private val engine: MediaEngine) {
         synchronized(lock) { cache.clear() }
     }
 
-    fun inspect(input: String, session: String, timeoutMs: Long = 45_000): InspectResult {
+    fun inspect(input: String, session: String, timeoutMs: Long = 30_000): InspectResult {
         val url = Providers.validateUrl(input)
         synchronized(lock) {
             cache[url]?.takeIf { System.currentTimeMillis() - it.second < CACHE_MS }?.let { return it.first }
         }
+        val started = System.currentTimeMillis()
         val result = try {
             if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, timeoutMs) else inspectMediaFirst(url, session, timeoutMs)
         } catch (error: Exception) {
             cancelled.remove(session)
+            android.util.Log.i("MuviInspect", "inspect failed in ${System.currentTimeMillis() - started} ms: ${error.message?.take(160)}")
             throw error
         }
         cancelled.remove(session)
+        android.util.Log.i("MuviInspect", "inspect ok in ${System.currentTimeMillis() - started} ms (${result::class.simpleName})")
         synchronized(lock) {
             while (cache.size >= 50) cache.remove(cache.keys.first())
             cache[url] = result to System.currentTimeMillis()
@@ -81,7 +84,7 @@ class Inspector(private val engine: MediaEngine) {
     }
 
     private fun inspectPhotos(url: String, session: String): InspectResult {
-        val listing = engine.galleryEngine.inspect(url, cancelled = { cancelled.contains(session) })
+        val listing = engine.galleryEngine.inspect(url, timeoutSeconds = GALLERY_INSPECT_SECONDS, cancelled = { cancelled.contains(session) })
         check(!cancelled.contains(session)) { "Inspection cancelled. Ready items are kept." }
         val post = GalleryRead.read(listing, url)
             ?: throw IllegalStateException("This link has no downloadable video or images.")
@@ -94,6 +97,8 @@ class Inspector(private val engine: MediaEngine) {
     private fun request(url: String): YoutubeDLRequest = YoutubeDLRequest(url).apply {
         addOption("--ignore-config")
         addOption("--no-warnings")
+        addOption("--socket-timeout", "15")
+        addOption("--extractor-retries", "1")
         ArgsPolicy.engineCache(engine.cacheDir).forEach { option ->
             if (option.value == null) addOption(option.name) else addOption(option.name, option.value)
         }
@@ -204,5 +209,6 @@ class Inspector(private val engine: MediaEngine) {
     companion object {
         const val CACHE_MS = 10 * 60_000L
         const val PAGE_DEADLINE_MS = 60_000L
+        const val GALLERY_INSPECT_SECONDS = 25L
     }
 }

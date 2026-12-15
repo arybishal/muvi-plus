@@ -312,8 +312,6 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import com.lastwave.app.ui.common.ExpressiveInlineLoadingIndicator
 import com.lastwave.app.ui.common.ExpressiveMotion
-import com.lastwave.app.ui.support.LocalSupportPrompt
-import com.lastwave.app.ui.support.SupportPromptArtwork
 import com.lastwave.app.ui.common.PlaylistCover
 import com.lastwave.app.ui.common.TrackContextMenuSheet
 import com.lastwave.app.ui.common.TrackMenuCapabilities
@@ -410,12 +408,6 @@ internal fun FullPlayer(
     val textContext = LocalContext.current
 
     val track = state.current ?: return
-    val supportArtworkVisible = LocalSupportPrompt.current?.artworkVisible == true
-    val supportArtworkAlpha by animateFloatAsState(
-        targetValue = if (supportArtworkVisible) 0f else 1f,
-        animationSpec = ExpressiveMotion.effectsDefault(),
-        label = "supportArtworkAlpha",
-    )
     val haptics = LocalHapticFeedback.current
     val windowActive = rememberPlayerWindowActive()
     var likeAnimationTrigger by remember(lyricsTrackKey(track)) { mutableIntStateOf(0) }
@@ -788,7 +780,7 @@ internal fun FullPlayer(
 
     if (videoFullscreenActive) {
         BackHandler { isVideoFullscreen = false }
-        SupportPromptArtwork(Modifier.fillMaxSize(), accent = ambientColor) {
+        Box(Modifier.fillMaxSize()) {
         FullscreenLandscapeVideoStage(
             track = track,
             musicPlayer = player,
@@ -879,7 +871,7 @@ internal fun FullPlayer(
                 )
             }
             val heroAlpha by animateFloatAsState(
-                targetValue = if (currentTab == FullPlayerTab.NOW_PLAYING && !supportArtworkVisible) 1f else 0f,
+                targetValue = if (currentTab == FullPlayerTab.NOW_PLAYING) 1f else 0f,
                 animationSpec = tween(280, easing = FastOutSlowInEasing),
                 label = "heroAlpha",
             )
@@ -1663,9 +1655,8 @@ internal fun FullPlayer(
                                         label = "videoBias",
                                     )
 
-                                    SupportPromptArtwork(
+                                    Box(
                                         modifier = Modifier.fillMaxWidth().weight(1f),
-                                        accent = ambientColor,
                                     ) {
                                     BoxWithConstraints(
                                         modifier = Modifier
@@ -2285,7 +2276,6 @@ internal fun FullPlayer(
                     onEnterPortraitFullscreen = { videoFullBleedOverride = false },
                     fullBleed = true,
                     modifier = Modifier.fillMaxSize(),
-                    artworkAlpha = supportArtworkAlpha,
                     overlay = playerContent,
                 )
             } else {

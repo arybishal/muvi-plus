@@ -1,9 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
         alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.hilt)
+}
+
+// One fixed release key signs every release APK, so a new version installs over the old one.
+// Values can also come from environment variables on a build machine.
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
 }
 
 android {
@@ -14,13 +23,24 @@ android {
         applicationId = "com.muvi.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.2"
+        versionCode = 6
+        versionName = "0.3.3"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file(
+                System.getenv("MUVI_KEYSTORE_PATH") ?: keystoreProps.getProperty("storeFile") ?: "keystore/muvi-release.jks"
+            )
+            storePassword = System.getenv("MUVI_KEYSTORE_PASSWORD") ?: keystoreProps.getProperty("storePassword")
+            keyAlias = System.getenv("MUVI_KEY_ALIAS") ?: keystoreProps.getProperty("keyAlias") ?: "muvi"
+            keyPassword = System.getenv("MUVI_KEY_PASSWORD") ?: keystoreProps.getProperty("keyPassword")
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

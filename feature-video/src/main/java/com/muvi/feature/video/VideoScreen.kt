@@ -1,11 +1,20 @@
+@file:OptIn(ExperimentalFoundationApi::class)
+
 package com.muvi.feature.video
 
+import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.util.Size
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,27 +35,45 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.PlayCircle
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -61,7 +88,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.muvi.core.data.MediaRepository
+import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
 import com.muvi.designsystem.components.MuviEmptyState
@@ -75,6 +104,7 @@ import com.muvi.designsystem.theme.MuviColors
 import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.designsystem.theme.MuviSpacing
 import kotlinx.coroutines.launch
+import java.io.File
 
 private enum class VideoFilter(val label: String) {
     ALL("All"),
@@ -86,11 +116,30 @@ private enum class VideoFilter(val label: String) {
     HISTORY("History")
 }
 
-private enum class VideoSort(val label: String) {
-    RECENT("Newest"),
-    NAME("Name"),
-    DURATION("Duration"),
-    SIZE("Size")
+private enum class VideoSort(val label: String, val group: String) {
+    NEWEST("Newest first", "Date"),
+    OLDEST("Oldest first", "Date"),
+    NAME_AZ("Name A to Z", "Name"),
+    NAME_ZA("Name Z to A", "Name"),
+    DURATION_DESC("Longest first", "Duration"),
+    DURATION_ASC("Shortest first", "Duration"),
+    SIZE_DESC("Largest first", "Size"),
+    SIZE_ASC("Smallest first", "Size"),
+    FOLDER_AZ("Folder name A to Z", "Folder")
+}
+
+private fun List<VideoItem>.applySort(sort: VideoSort): List<VideoItem> = when (sort) {
+    VideoSort.NEWEST -> sortedByDescending { it.dateAdded }
+    VideoSort.OLDEST -> sortedBy { it.dateAdded }
+    VideoSort.NAME_AZ -> sortedWith(compareBy<VideoItem> { it.title.lowercase() }.thenByDescending { it.dateAdded })
+    VideoSort.NAME_ZA -> sortedWith(compareByDescending<VideoItem> { it.title.lowercase() }.thenByDescending { it.dateAdded })
+    VideoSort.DURATION_DESC -> sortedWith(compareByDescending<VideoItem> { it.durationMs }.thenBy { it.title.lowercase() })
+    VideoSort.DURATION_ASC -> sortedWith(compareBy<VideoItem> { it.durationMs }.thenBy { it.title.lowercase() })
+    VideoSort.SIZE_DESC -> sortedWith(compareByDescending<VideoItem> { it.sizeBytes }.thenBy { it.title.lowercase() })
+    VideoSort.SIZE_ASC -> sortedWith(compareBy<VideoItem> { it.sizeBytes }.thenBy { it.title.lowercase() })
+    VideoSort.FOLDER_AZ -> sortedWith(
+        compareBy<VideoItem> { it.folder.ifBlank { "Device" }.lowercase() }.thenBy { it.title.lowercase() }
+    )
 }
 
 @Composable
@@ -100,18 +149,148 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var items by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var hasPermission by remember { mutableStateOf(context.hasPermission(repository.requiredVideoPermission())) }
     var filter by rememberSaveable { mutableStateOf(VideoFilter.ALL) }
-    var sort by rememberSaveable { mutableStateOf(VideoSort.RECENT) }
+    var sort by rememberSaveable { mutableStateOf(VideoSort.NEWEST) }
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var gridMode by rememberSaveable { mutableStateOf(false) }
+    var refreshTick by remember { mutableIntStateOf(0) }
+    var refreshing by remember { mutableStateOf(false) }
+    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf(setOf<String>()) }
+    var sortDialogOpen by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<VideoItem?>(null) }
+    var deleting by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var pendingRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun showToast(message: String) {
+        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+    }
+
+    fun refresh() {
+        refreshTick++
+    }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         hasPermission = granted
         if (granted) scope.launch { items = repository.scanVideos() }
     }
 
-    LaunchedEffect(hasPermission) {
+    val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val retry = pendingRetry
+        pendingRetry = null
+        if (result.resultCode == Activity.RESULT_OK && retry != null) retry() else showToast("Permission denied")
+    }
+
+    fun renameVideo(video: VideoItem, newName: String, allowConsent: Boolean = true) {
+        scope.launch {
+            when (val result = repository.renameVideo(video, newName)) {
+                VideoFileResult.Success -> {
+                    renaming = null
+                    refresh()
+                }
+                is VideoFileResult.NeedsConsent -> if (allowConsent) {
+                    pendingRetry = { renameVideo(video, newName, allowConsent = false) }
+                    consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
+                } else {
+                    showToast("Permission denied")
+                }
+                is VideoFileResult.Failure -> showToast(result.message)
+            }
+        }
+    }
+
+    fun deleteVideos(targets: List<VideoItem>, allowConsent: Boolean = true) {
+        if (targets.isEmpty()) {
+            deleting = null
+            selectedIds = emptySet()
+            selectionMode = false
+            refresh()
+            return
+        }
+        val head = targets.first()
+        val rest = targets.drop(1)
+        scope.launch {
+            when (val result = repository.deleteVideo(head)) {
+                VideoFileResult.Success -> deleteVideos(rest, allowConsent)
+                is VideoFileResult.NeedsConsent -> if (allowConsent) {
+                    pendingRetry = { deleteVideos(targets, allowConsent = false) }
+                    consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
+                } else {
+                    showToast("Permission denied")
+                    deleteVideos(rest, allowConsent)
+                }
+                is VideoFileResult.Failure -> {
+                    showToast(result.message)
+                    deleteVideos(rest, allowConsent)
+                }
+            }
+        }
+    }
+
+    fun shareVideos(videos: List<VideoItem>) {
+        val uris = ArrayList<Uri>()
+        videos.forEach { video ->
+            val uri = Uri.parse(video.uri)
+            when (uri.scheme?.lowercase()) {
+                "content" -> uris.add(uri)
+                "file" -> runCatching {
+                    val path = uri.path ?: return@runCatching null
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(path))
+                }.getOrNull()?.let { uris.add(it) }
+            }
+        }
+        if (uris.isEmpty()) {
+            showToast("These videos cannot be shared")
+            return
+        }
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "video/*"
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "video/*"
+                putExtra(Intent.EXTRA_STREAM, uris)
+            }
+        }
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching { context.startActivity(Intent.createChooser(intent, "Share video")) }
+            .onFailure { showToast("No app can share this file") }
+    }
+
+    fun toggleSelection(id: String) {
+        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+    }
+
+    fun enterSelection(id: String) {
+        selectionMode = true
+        selectedIds = setOf(id)
+    }
+
+    fun exitSelection() {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    fun refreshLibrary() {
+        if (refreshing) return
+        refreshing = true
+        exitSelection()
+        scope.launch {
+            try {
+                // Read the device again so files deleted in another app disappear here.
+                repository.invalidateVideoScan()
+                items = repository.scanVideos(force = true)
+                showToast("Library refreshed")
+            } finally {
+                refreshing = false
+            }
+        }
+    }
+
+    LaunchedEffect(hasPermission, refreshTick) {
         // Show the stored rows immediately, then rescan the device on a worker thread.
         items = repository.videos()
         if (hasPermission) items = repository.scanVideos()
@@ -132,18 +311,17 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         val searched = if (query.isBlank()) base else base.filter {
             it.title.contains(query, ignoreCase = true) || it.folder.contains(query, ignoreCase = true)
         }
-        when (sort) {
-            VideoSort.RECENT -> searched.sortedByDescending { it.dateAdded }
-            VideoSort.NAME -> searched.sortedBy { it.title.lowercase() }
-            VideoSort.DURATION -> searched.sortedByDescending { it.durationMs }
-            VideoSort.SIZE -> searched.sortedByDescending { it.sizeBytes }
-        }
+        searched.applySort(sort)
     }
 
-    val folders by rememberDerivedBackground(emptyList<Map.Entry<String, List<VideoItem>>>(), items) {
-        items.groupBy { it.folder.ifBlank { "Device" } }
-            .entries
-            .sortedByDescending { it.value.size }
+    val folders by rememberDerivedBackground(emptyList<Map.Entry<String, List<VideoItem>>>(), items, sort) {
+        val grouped = items.groupBy { it.folder.ifBlank { "Device" } }
+        when (sort) {
+            VideoSort.NAME_AZ, VideoSort.FOLDER_AZ -> grouped.entries.sortedBy { it.key.lowercase() }
+            VideoSort.SIZE_ASC -> grouped.entries.sortedBy { it.value.sumOf { v -> v.sizeBytes } }
+            VideoSort.SIZE_DESC -> grouped.entries.sortedByDescending { it.value.sumOf { v -> v.sizeBytes } }
+            else -> grouped.entries.sortedByDescending { it.value.size }
+        }
     }
 
     val continueWatching by rememberDerivedBackground(emptyList<VideoItem>(), items) {
@@ -151,28 +329,47 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     }
     val hero = continueWatching.firstOrNull() ?: items.maxByOrNull { it.dateAdded }
     val recentlyAdded = remember(items) { items.sortedByDescending { it.dateAdded }.take(10) }
-    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank()
+    val selectedVideos = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
+    val isListFilter = filter == VideoFilter.ALL || filter == VideoFilter.CONTINUE ||
+        filter == VideoFilter.HISTORY || filter == VideoFilter.FOLDERS
+    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank() && sort == VideoSort.NEWEST && !selectionMode
+    val listBottomSpace = if (selectionMode) 148.dp else 76.dp
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            VideoHeader(
-                count = items.size,
-                hasPermission = hasPermission,
-                sort = sort,
-                gridMode = gridMode,
-                searchOpen = showSearch,
-                onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
-                onCycleSort = { sort = VideoSort.entries[(sort.ordinal + 1) % VideoSort.entries.size] },
-                onToggleGrid = { gridMode = !gridMode }
-            )
-            if (showSearch) {
-                MuviSearchBar(
-                    query = query,
-                    onQueryChange = { query = it },
-                    placeholder = "Search videos or folders",
-                    modifier = Modifier.padding(horizontal = MuviSpacing.md)
+            if (selectionMode && isListFilter) {
+                SelectionHeader(
+                    count = selectedVideos.size,
+                    allSelected = filtered.isNotEmpty() && selectedVideos.size == filtered.size,
+                    onClose = { exitSelection() },
+                    onToggleAll = {
+                        selectedIds = if (selectedVideos.size == filtered.size) emptySet() else filtered.map { it.id }.toSet()
+                    }
                 )
-                Spacer(Modifier.height(MuviSpacing.sm))
+            } else {
+                VideoHeader(
+                    count = items.size,
+                    hasPermission = hasPermission,
+                    sort = sort,
+                    gridMode = gridMode,
+                    searchOpen = showSearch,
+                    refreshing = refreshing,
+                    showSelect = isListFilter && filtered.isNotEmpty(),
+                    onRefresh = { refreshLibrary() },
+                    onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
+                    onOpenSort = { sortDialogOpen = true },
+                    onSelect = { selectionMode = true },
+                    onToggleGrid = { gridMode = !gridMode }
+                )
+                if (showSearch) {
+                    MuviSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "Search videos or folders",
+                        modifier = Modifier.padding(horizontal = MuviSpacing.md)
+                    )
+                    Spacer(Modifier.height(MuviSpacing.sm))
+                }
             }
 
             if (!hasPermission && items.isEmpty()) {
@@ -190,7 +387,11 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
             FilterRow(
                 filter = filter,
                 selectedFolder = selectedFolder,
-                onSelect = { f -> filter = f; if (f != VideoFilter.FOLDERS) selectedFolder = null },
+                onSelect = { f ->
+                    filter = f
+                    if (f != VideoFilter.FOLDERS) selectedFolder = null
+                    exitSelection()
+                },
                 onClearFolder = { selectedFolder = null }
             )
 
@@ -236,10 +437,28 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
                 ) {
-                    items(filtered, key = { it.id }) { video ->
-                        VideoPosterCard(video = video, onClick = { onPlay(video.id) })
+                    if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
+                        item(key = "folder-bar", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            FolderBar(
+                                folder = selectedFolder.orEmpty(),
+                                videos = filtered,
+                                onBack = { selectedFolder = null }
+                            )
+                        }
                     }
-                    item { Spacer(Modifier.height(72.dp)) }
+                    items(filtered, key = { it.id }) { video ->
+                        VideoPosterCard(
+                            video = video,
+                            selected = video.id in selectedIds,
+                            selectionMode = selectionMode,
+                            onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                            onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                            onRename = { renaming = video },
+                            onDelete = { deleting = listOf(video) },
+                            onShare = { shareVideos(listOf(video)) }
+                        )
+                    }
+                    item { Spacer(Modifier.height(listBottomSpace)) }
                 }
 
                 else -> LazyColumn(
@@ -247,6 +466,15 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
                 ) {
+                    if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
+                        item(key = "folder-bar") {
+                            FolderBar(
+                                folder = selectedFolder.orEmpty(),
+                                videos = filtered,
+                                onBack = { selectedFolder = null }
+                            )
+                        }
+                    }
                     if (isBrowsingAll && hero != null) {
                         item {
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
@@ -275,7 +503,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                         item {
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
                                 items(recentlyAdded, key = { "shelf-${it.id}" }) { video ->
-                                    VideoShelfCard(video = video, onClick = { onPlay(video.id) })
+                                    VideoShelfCard(
+                                        video = video,
+                                        selected = video.id in selectedIds,
+                                        selectionMode = selectionMode,
+                                        onClick = { onPlay(video.id) },
+                                        onLongClick = { enterSelection(video.id) }
+                                    )
                                 }
                             }
                         }
@@ -289,11 +523,190 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                         }
                     }
                     items(filtered, key = { it.id }) { video ->
-                        VideoListItem(video = video, onClick = { onPlay(video.id) })
+                        VideoListItem(
+                            video = video,
+                            selected = video.id in selectedIds,
+                            selectionMode = selectionMode,
+                            onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                            onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                            onRename = { renaming = video },
+                            onDelete = { deleting = listOf(video) },
+                            onShare = { shareVideos(listOf(video)) }
+                        )
                     }
-                    item { Spacer(Modifier.height(76.dp)) }
+                    item { Spacer(Modifier.height(listBottomSpace)) }
                 }
             }
+        }
+
+        if (selectionMode && isListFilter) {
+            SelectionActionBar(
+                selectedCount = selectedVideos.size,
+                onRename = { selectedVideos.singleOrNull()?.let { renaming = it } },
+                onDelete = { deleting = selectedVideos },
+                onShare = { shareVideos(selectedVideos) },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+    }
+
+    if (sortDialogOpen) {
+        SortDialog(
+            current = sort,
+            onSelect = { sort = it; sortDialogOpen = false },
+            onDismiss = { sortDialogOpen = false }
+        )
+    }
+
+    renaming?.let { video ->
+        RenameVideoDialog(
+            video = video,
+            onDismiss = { renaming = null },
+            onConfirm = { newName -> renameVideo(video, newName) }
+        )
+    }
+
+    deleting?.let { targets ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text(if (targets.size == 1) "Delete video?" else "Delete ${targets.size} videos?") },
+            text = {
+                Text(
+                    if (targets.size == 1) {
+                        "\"${targets.first().title}\" will be deleted from your phone storage. This cannot be undone."
+                    } else {
+                        "These videos will be deleted from your phone storage. This cannot be undone."
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val toDelete = targets
+                    deleting = null
+                    deleteVideos(toDelete)
+                }) { Text("Delete", color = MuviColors.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun SelectionHeader(
+    count: Int,
+    allSelected: Boolean,
+    onClose: () -> Unit,
+    onToggleAll: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(start = MuviSpacing.sm, end = MuviSpacing.sm, top = MuviSpacing.sm, bottom = MuviSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onClose) {
+            Icon(Icons.Outlined.Close, contentDescription = "Close selection", tint = MuviColors.TextPrimary)
+        }
+        Text(
+            text = if (count == 1) "1 video selected" else "$count videos selected",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MuviColors.TextPrimary,
+            modifier = Modifier.weight(1f)
+        )
+        TextButton(onClick = onToggleAll) {
+            Text(if (allSelected) "Clear all" else "Select all")
+        }
+    }
+}
+
+@Composable
+private fun SelectionActionBar(
+    selectedCount: Int,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = MuviColors.Surface,
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        shadowElevation = 10.dp,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SelectionAction(
+                icon = Icons.Outlined.Edit,
+                label = "Rename",
+                enabled = selectedCount == 1,
+                onClick = onRename
+            )
+            SelectionAction(
+                icon = Icons.Outlined.Delete,
+                label = "Delete",
+                enabled = selectedCount > 0,
+                onClick = onDelete
+            )
+            SelectionAction(
+                icon = Icons.Outlined.Share,
+                label = "Share",
+                enabled = selectedCount > 0,
+                onClick = onShare
+            )
+        }
+    }
+}
+
+@Composable
+private fun SelectionAction(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val tint = if (enabled) MuviColors.TextPrimary else MuviColors.TextMuted.copy(alpha = 0.5f)
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clip(RoundedCornerShape(MuviRadius.md))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 6.dp)
+    ) {
+        Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(2.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = tint)
+    }
+}
+
+@Composable
+private fun FolderBar(folder: String, videos: List<VideoItem>, onBack: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to folders", tint = MuviColors.TextPrimary)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = folder,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MuviColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = listOfNotNull(
+                    if (videos.size == 1) "1 video" else "${videos.size} videos",
+                    videos.sumOf { it.sizeBytes }.takeIf { it > 0L }?.let { formatSize(it) }
+                ).joinToString(" • "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MuviColors.TextSecondary
+            )
         }
     }
 }
@@ -305,8 +718,12 @@ private fun VideoHeader(
     sort: VideoSort,
     gridMode: Boolean,
     searchOpen: Boolean,
+    refreshing: Boolean,
+    showSelect: Boolean,
+    onRefresh: () -> Unit,
     onToggleSearch: () -> Unit,
-    onCycleSort: () -> Unit,
+    onOpenSort: () -> Unit,
+    onSelect: () -> Unit,
     onToggleGrid: () -> Unit
 ) {
     Row(
@@ -328,6 +745,22 @@ private fun VideoHeader(
                 color = MuviColors.TextSecondary
             )
         }
+        IconButton(onClick = onRefresh, enabled = !refreshing) {
+            if (refreshing) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    strokeWidth = 2.dp,
+                    color = MuviColors.TextSecondary
+                )
+            } else {
+                Icon(Icons.Filled.Refresh, contentDescription = "Refresh library and folders", tint = MuviColors.TextSecondary)
+            }
+        }
+        if (showSelect) {
+            IconButton(onClick = onSelect) {
+                Icon(Icons.Outlined.Checklist, contentDescription = "Select videos", tint = MuviColors.TextSecondary)
+            }
+        }
         IconButton(onClick = onToggleSearch) {
             Icon(
                 imageVector = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
@@ -335,7 +768,7 @@ private fun VideoHeader(
                 tint = MuviColors.TextSecondary
             )
         }
-        IconButton(onClick = onCycleSort) {
+        IconButton(onClick = onOpenSort) {
             Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort videos: ${sort.label}", tint = MuviColors.TextSecondary)
         }
         IconButton(onClick = onToggleGrid) {
@@ -343,6 +776,126 @@ private fun VideoHeader(
                 imageVector = if (gridMode) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
                 contentDescription = "Toggle grid or list view",
                 tint = MuviColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun SortDialog(current: VideoSort, onSelect: (VideoSort) -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sort videos") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                var lastGroup = ""
+                VideoSort.entries.forEach { option ->
+                    if (option.group != lastGroup) {
+                        lastGroup = option.group
+                        Text(
+                            text = option.group.uppercase(),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MuviColors.TextMuted,
+                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(MuviRadius.sm))
+                            .clickable { onSelect(option) }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(selected = current == option, onClick = { onSelect(option) })
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = option.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MuviColors.TextPrimary
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } }
+    )
+}
+
+@Composable
+private fun RenameVideoDialog(video: VideoItem, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var name by remember(video.id) { mutableStateOf(video.title) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename video") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("File name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "The file on your phone gets the same new name.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MuviColors.TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onConfirm(name) }, enabled = name.isNotBlank()) { Text("Rename") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(22.dp)
+            .clip(CircleShape)
+            .background(if (selected) MuviColors.Accent else Color(0x99000000)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = if (selected) Icons.Filled.Check else Icons.Outlined.RadioButtonUnchecked,
+            contentDescription = if (selected) "Selected" else "Not selected",
+            tint = Color.White,
+            modifier = Modifier.size(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun VideoItemMenu(
+    video: VideoItem,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit
+) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { open = true }, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = "Actions for ${video.title}", tint = MuviColors.TextMuted, modifier = Modifier.size(18.dp))
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Rename") },
+                leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
+                onClick = { open = false; onRename() }
+            )
+            DropdownMenuItem(
+                text = { Text("Share") },
+                leadingIcon = { Icon(Icons.Outlined.Share, contentDescription = null) },
+                onClick = { open = false; onShare() }
+            )
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                leadingIcon = { Icon(Icons.Outlined.Delete, contentDescription = null) },
+                onClick = { open = false; onDelete() }
             )
         }
     }
@@ -469,18 +1022,32 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
 }
 
 @Composable
-private fun VideoShelfCard(video: VideoItem, onClick: () -> Unit) {
+private fun VideoShelfCard(
+    video: VideoItem,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
     Column(
         modifier = Modifier
             .width(176.dp)
             .clip(RoundedCornerShape(MuviRadius.md))
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
-        VideoThumbnailBox(
-            video = video,
-            progress = resumeFraction(video),
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        )
+        Box {
+            VideoThumbnailBox(
+                video = video,
+                progress = resumeFraction(video),
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            )
+            if (selectionMode) {
+                SelectionBadge(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                )
+            }
+        }
         Spacer(Modifier.height(6.dp))
         Text(
             text = video.title,
@@ -517,7 +1084,10 @@ private fun FolderList(
         } else {
             items(folders, key = { it.key }) { (folderName, list) ->
                 MuviSurfaceCard(
-                    modifier = Modifier.fillMaxWidth().clickable { onPick(folderName) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(MuviRadius.md))
+                        .clickable { onPick(folderName) },
                     padding = 12.dp
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -542,7 +1112,7 @@ private fun FolderList(
                             Spacer(Modifier.height(3.dp))
                             Text(
                                 text = listOfNotNull(
-                                    "${list.size} videos",
+                                    if (list.size == 1) "1 video" else "${list.size} videos",
                                     list.sumOf { it.sizeBytes }.takeIf { it > 0L }?.let { formatSize(it) }
                                 ).joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall,
@@ -558,13 +1128,30 @@ private fun FolderList(
 }
 
 @Composable
-private fun VideoListItem(video: VideoItem, onClick: () -> Unit) {
+private fun VideoListItem(
+    video: VideoItem,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit
+) {
     val progress = resumeFraction(video)
     MuviSurfaceCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(MuviRadius.md))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
         padding = 10.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selectionMode) {
+                SelectionBadge(selected = selected)
+                Spacer(Modifier.width(8.dp))
+            }
             VideoThumbnailBox(
                 video = video,
                 progress = progress,
@@ -588,37 +1175,68 @@ private fun VideoListItem(video: VideoItem, onClick: () -> Unit) {
                     }
                 }
             }
+            if (!selectionMode) {
+                VideoItemMenu(video = video, onRename = onRename, onDelete = onDelete, onShare = onShare)
+            }
         }
     }
 }
 
 @Composable
-private fun VideoPosterCard(video: VideoItem, onClick: () -> Unit) {
+private fun VideoPosterCard(
+    video: VideoItem,
+    selected: Boolean,
+    selectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onShare: () -> Unit
+) {
     MuviSurfaceCard(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(MuviRadius.md))
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
         padding = 8.dp
     ) {
-        VideoThumbnailBox(
-            video = video,
-            progress = resumeFraction(video),
-            modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-        )
+        Box {
+            VideoThumbnailBox(
+                video = video,
+                progress = resumeFraction(video),
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            )
+            if (selectionMode) {
+                SelectionBadge(
+                    selected = selected,
+                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
+                )
+            }
+        }
         Spacer(Modifier.height(8.dp))
-        Text(
-            text = video.title,
-            style = MaterialTheme.typography.titleSmall,
-            color = MuviColors.TextPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = formatDuration(video.durationMs).takeIf { video.durationMs > 0L } ?: "Local video",
-            style = MaterialTheme.typography.bodySmall,
-            color = MuviColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(verticalAlignment = Alignment.Top) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MuviColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = formatDuration(video.durationMs).takeIf { video.durationMs > 0L } ?: "Local video",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MuviColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!selectionMode) {
+                VideoItemMenu(video = video, onRename = onRename, onDelete = onDelete, onShare = onShare)
+            }
+        }
     }
 }
 
@@ -690,9 +1308,12 @@ private fun resumeFraction(video: VideoItem): Float? {
     return (video.positionMs.toFloat() / dur.toFloat()).coerceIn(0.02f, 1f)
 }
 
-internal fun formatSize(bytes: Long): String =
-    if (bytes >= 1024L * 1024L * 1024L) "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
-    else "${bytes / (1024L * 1024L)} MB"
+internal fun formatSize(bytes: Long): String = when {
+    bytes >= 1024L * 1024L * 1024L -> "%.1f GB".format(bytes / (1024.0 * 1024.0 * 1024.0))
+    bytes >= 1024L * 1024L -> "${bytes / (1024L * 1024L)} MB"
+    bytes >= 1024L -> "${bytes / 1024L} KB"
+    else -> "$bytes B"
+}
 
 internal fun formatDuration(ms: Long): String {
     val total = (ms / 1000).coerceAtLeast(0)

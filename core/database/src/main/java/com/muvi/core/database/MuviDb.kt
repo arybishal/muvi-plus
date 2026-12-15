@@ -253,6 +253,30 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
     suspend fun saveVideoProgress(id: String, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
         writableDatabase.execSQL("UPDATE media_items SET position_ms=?, duration_seen_ms=? WHERE id=?", arrayOf<Any?>(positionMs, durationMs, id))
     }
+    /** Updates the title of a video row, and its URI when the file was moved by a rename. */
+    suspend fun renameVideo(id: String, title: String, uri: String? = null) = withContext(Dispatchers.IO) {
+        if (uri != null) {
+            writableDatabase.execSQL("UPDATE media_items SET title=?, uri=? WHERE id=?", arrayOf<Any?>(title, uri, id))
+        } else {
+            writableDatabase.execSQL("UPDATE media_items SET title=? WHERE id=?", arrayOf<Any?>(title, id))
+        }
+    }
+    /** Drops scanned video rows whose files are no longer on the device. */
+    suspend fun pruneLocalVideos(keepUris: Set<String>) = withContext(Dispatchers.IO) {
+        val stale = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT id, uri FROM media_items WHERE type='VIDEO' AND source=?", arrayOf(SourceType.LOCAL_SCAN.name)).use { c ->
+            while (c.moveToNext()) if (c.getString(1) !in keepUris) stale.add(c.getString(0))
+        }
+        if (stale.isEmpty()) return@withContext
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            stale.forEach { db.execSQL("DELETE FROM media_items WHERE id=?", arrayOf(it)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
     suspend fun music(): List<MusicItem> = withContext(Dispatchers.IO) {
         readableDatabase.rawQuery("SELECT id,title,artist,album,uri,duration,date_added,mime,genre FROM media_items WHERE type='MUSIC' ORDER BY date_added DESC", null).use { c ->
             buildList { while (c.moveToNext()) add(MusicItem(c.getString(0), c.getString(1), c.getString(2) ?: "Unknown artist", c.getString(3) ?: "Unknown album", c.getString(4), c.getLong(5), c.getLong(6), c.getString(7), c.getString(8).orEmpty())) }

@@ -215,6 +215,8 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
             ) {
                 MuviDestination.entries.forEach { dest ->
                     val selected = currentRoute == dest.route
+                    // The Downloads tab shows its icon only, with no text label.
+                    val iconOnly = dest == MuviDestination.Downloads
                     val tint by animateColorAsState(
                         targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
                         else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -223,7 +225,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                     )
                     Row(
                         modifier = Modifier
-                            .weight(if (selected) 1.7f else 1f)
+                            .weight(if (selected && !iconOnly) 1.7f else 1f)
                             .height(48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(
@@ -241,7 +243,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                             tint = tint,
                             modifier = Modifier.size(22.dp)
                         )
-                        if (selected) {
+                        if (selected && !iconOnly) {
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = dest.label,

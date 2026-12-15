@@ -73,7 +73,7 @@ class GalleryEngine(private val context: Context, private val tools: Tools) {
     }
 
     /** The `-j` listing of [url] (up to 200 items). */
-    fun inspect(url: String, cookiesFile: String? = null, timeoutSeconds: Long = 90, cancelled: () -> Boolean = { false }): String {
+    fun inspect(url: String, cookiesFile: String? = null, timeoutSeconds: Long = 25, cancelled: () -> Boolean = { false }): String {
         val output = run(GalleryLogic.inspectArgs(url, cookiesFile), timeoutSeconds, cancelled = cancelled)
         return output.stdout
     }
@@ -120,7 +120,7 @@ object GalleryLogic {
         manifest?.let { Regex("\"sha256\"\\s*:\\s*\"([0-9a-f]{64})\"").find(it)?.groupValues?.get(1) }
 
     private fun base(cookiesFile: String?): List<String> =
-        listOf("--config-ignore", "--retries", "4", "--http-timeout", "30") +
+        listOf("--config-ignore", "--retries", "2", "--http-timeout", "15") +
             (if (cookiesFile != null) listOf("--cookies", cookiesFile) else emptyList())
 
     fun inspectArgs(url: String, cookiesFile: String?): List<String> =

@@ -22,13 +22,20 @@ class Tools(private val context: Context) {
     @Volatile var busy = false
         private set
 
-    @Synchronized
+    private val initLock = Any()
+    private val updateLock = Any()
+
     fun ensureReady() {
         if (initialized) return
-        YoutubeDL.getInstance().init(context)
-        ffmpegAvailable = runCatching { FFmpeg.getInstance().init(context); true }.getOrDefault(false)
-        aria2cAvailable = runCatching { Aria2c.getInstance().init(context); true }.getOrDefault(false)
-        initialized = true
+        synchronized(initLock) {
+            if (initialized) return
+            val started = System.currentTimeMillis()
+            YoutubeDL.getInstance().init(context)
+            ffmpegAvailable = runCatching { FFmpeg.getInstance().init(context); true }.getOrDefault(false)
+            aria2cAvailable = runCatching { Aria2c.getInstance().init(context); true }.getOrDefault(false)
+            initialized = true
+            android.util.Log.i("MuviTools", "ensureReady took ${System.currentTimeMillis() - started} ms")
+        }
     }
 
     /** The bundled CA file aria2c needs (it has no system certificate store). */
@@ -40,10 +47,11 @@ class Tools(private val context: Context) {
     fun version(): String? = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
 
     /** Refreshes yt-dlp from the channel in [channel] ("stable" or "nightly"). Blocking: call off the main thread. */
-    @Synchronized
     fun update(channel: String = "stable", force: Boolean = false): Result<String?> {
-        if (busy) return Result.success(null)
-        busy = true
+        synchronized(updateLock) {
+            if (busy) return Result.success(null)
+            busy = true
+        }
         return try {
             ensureReady()
             val updateChannel = if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE

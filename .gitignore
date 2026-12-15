@@ -14,3 +14,9 @@ local.properties
 /_qa-evidence
 .kotlin
 *.hprof
+
+# Signing (keep local, never commit)
+keystore/
+keystore.properties
+lastwave-usb/.cxx/
+lastwave-usb/build/

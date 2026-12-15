@@ -10,7 +10,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class MediaStoreScanner(private val context: Context) {
-    suspend fun scanVideos(): List<VideoItem> = withContext(Dispatchers.IO) {
+    /**
+     * Lists the videos on the device. [verifyFiles] also opens each file, so an entry that
+     * MediaStore still lists after the file was deleted from a file manager is dropped.
+     */
+    suspend fun scanVideos(verifyFiles: Boolean = true): List<VideoItem> = withContext(Dispatchers.IO) {
         val collection = if (Build.VERSION.SDK_INT >= 29) MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(MediaStore.Video.Media._ID, MediaStore.Video.Media.DISPLAY_NAME, MediaStore.Video.Media.DURATION, MediaStore.Video.Media.SIZE, MediaStore.Video.Media.DATE_ADDED, MediaStore.Video.Media.BUCKET_DISPLAY_NAME, MediaStore.Video.Media.MIME_TYPE)
         context.contentResolver.query(collection, projection, null, null, "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { c ->
@@ -24,11 +28,17 @@ class MediaStoreScanner(private val context: Context) {
             buildList {
                 while (c.moveToNext()) {
                     val mediaId = c.getLong(id)
-                    add(VideoItem(id = "video:$mediaId", title = c.getString(name) ?: "Video", uri = ContentUris.withAppendedId(collection, mediaId).toString(), durationMs = c.getLong(dur), sizeBytes = c.getLong(size), dateAdded = c.getLong(date) * 1000, folder = c.getString(folder) ?: "", mimeType = c.getString(mime)))
+                    val contentUri = ContentUris.withAppendedId(collection, mediaId)
+                    if (verifyFiles && !canOpen(contentUri)) continue
+                    add(VideoItem(id = "video:$mediaId", title = c.getString(name) ?: "Video", uri = contentUri.toString(), durationMs = c.getLong(dur), sizeBytes = c.getLong(size), dateAdded = c.getLong(date) * 1000, folder = c.getString(folder) ?: "", mimeType = c.getString(mime)))
                 }
             }
         } ?: emptyList()
     }
+
+    private fun canOpen(uri: android.net.Uri): Boolean = runCatching {
+        context.contentResolver.openFileDescriptor(uri, "r")?.use { true } ?: false
+    }.getOrDefault(false)
 
     suspend fun scanMusic(): List<MusicItem> = withContext(Dispatchers.IO) {
         val collection = if (Build.VERSION.SDK_INT >= 29) MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL) else MediaStore.Audio.Media.EXTERNAL_CONTENT_URI

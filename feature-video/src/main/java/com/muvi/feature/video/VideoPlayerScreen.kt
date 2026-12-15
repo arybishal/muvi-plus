@@ -108,6 +108,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -423,7 +424,7 @@ fun VideoPlayerScreen(
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
                     if (activity?.isInPictureInPictureMode != true) {
-                        resumeOnReturn = player.isPlaying
+                        resumeOnReturn = isPlaying
                         if (resumeOnReturn) saveProgress()
                         runCatching { player.pause() }
                     }
@@ -540,7 +541,7 @@ fun VideoPlayerScreen(
     val audioTracks = remember(trackTick) { audioTrackChoices(player) }
     val subtitleTracks = remember(trackTick, subtitleDisabled) { subtitleTrackChoices(player) }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).clipToBounds()) {
         AndroidView(
             factory = { ctx ->
                 VLCVideoLayout(ctx).apply {
@@ -550,6 +551,7 @@ fun VideoPlayerScreen(
                     )
                     setOnClickListener { controlsVisible = !controlsVisible }
                     videoLayout = this
+                    // SurfaceView keeps video output stable after pause, resume and PiP.
                     runCatching { player.attachViews(this, null, true, false) }
                 }
             },
@@ -566,10 +568,39 @@ fun VideoPlayerScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Gesture layer: tap toggles controls, double tap seeks, drag seeks or changes volume/brightness.
+        // Gesture layer: pinch zooms, tap toggles controls, double tap seeks, drag seeks or changes volume/brightness.
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .pointerInput(isLocked, sheet) {
+                    if (isLocked || sheet != PlayerSheet.NONE) return@pointerInput
+                    // Pinch to zoom the picture: 1x is fit, up to 3x crops into the frame.
+                    // The detector runs first so it can claim two-finger touches.
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        var pressed = true
+                        var lastPointers = 1
+                        var pinching = false
+                        while (pressed) {
+                            val event = awaitPointerEvent()
+                            val pointers = event.changes.count { it.pressed }
+                            if (pointers >= 2) {
+                                pinching = true
+                                // Skip the first two-finger frame, where a finger just landed.
+                                if (pointers == lastPointers) {
+                                    val change = event.calculateZoom()
+                                    if (change != 1f && change > 0f) {
+                                        zoom = (zoom * change).coerceIn(1f, 3f)
+                                        hudText = if (zoom > 1.02f) "Zoom ${(zoom * 100).toInt()}%" else "Fit"
+                                    }
+                                }
+                            }
+                            if (pinching) event.changes.forEach { it.consume() }
+                            lastPointers = pointers
+                            pressed = pointers > 0
+                        }
+                    }
+                }
                 .pointerInput(isLocked, controlsVisible, sheet) {
                     detectTapGestures(
                         onPress = {
@@ -679,27 +710,6 @@ fun VideoPlayerScreen(
                         onDragCancel = { gestureLabel = null }
                     )
                 }
-                .pointerInput(isLocked, sheet) {
-                    if (isLocked || sheet != PlayerSheet.NONE) return@pointerInput
-                    // Pinch to zoom the picture: 1x is fit, larger values crop into the frame.
-                    // Only two-finger moves are taken, so one-finger swipes still scrub and change volume.
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        var pressed = true
-                        while (pressed) {
-                            val event = awaitPointerEvent()
-                            if (event.changes.count { it.pressed } >= 2) {
-                                val change = event.calculateZoom()
-                                if (change != 1f) {
-                                    zoom = (zoom * change).coerceIn(1f, 3f)
-                                    hudText = if (zoom > 1.02f) "Zoom ${(zoom * 100).toInt()}%" else "Fit"
-                                    event.changes.forEach { it.consume() }
-                                }
-                            }
-                            pressed = event.changes.any { it.pressed }
-                        }
-                    }
-                }
         )
 
         AnimatedVisibility(
@@ -734,7 +744,7 @@ fun VideoPlayerScreen(
                 onScrubStart = { scrubbing = true },
                 onScrubEnd = { scrubbing = false },
                 seekable = seekable,
-                onTogglePlay = { if (player.isPlaying) player.pause() else player.play() },
+                onTogglePlay = { if (isPlaying) player.pause() else player.play() },
                 onSeekBy = { seekBy(it) },
                 onSheet = { sheet = it },
                 onPip = { enterPip() },

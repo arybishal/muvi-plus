@@ -324,8 +324,10 @@ fun DownloadsScreen(
             }
         }
 
-        BottomDownloadBar(
-            modifier = Modifier.align(Alignment.BottomCenter),
+        BottomDownloadButton(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 20.dp, bottom = 16.dp),
             onClick = {
                 if (draft.isNotBlank()) {
                     submit()
@@ -747,16 +749,21 @@ private fun JobMenu(engine: MediaEngine, job: Job) {
 }
 
 @Composable
-private fun BottomDownloadBar(modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun BottomDownloadButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, ShellBottom.copy(alpha = 0.96f), ShellBottom)))
-            .padding(horizontal = MuviSpacing.md, vertical = 10.dp),
+            .size(56.dp)
+            .clip(CircleShape)
+            .background(MuviColors.HeroGradient)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        MuviPrimaryButton(onClick = onClick, modifier = Modifier.fillMaxWidth().height(50.dp)) {
-            Text("Download", style = MaterialTheme.typography.labelLarge)
-        }
+        Icon(
+            Icons.Rounded.Download,
+            contentDescription = "Download",
+            tint = Color.White,
+            modifier = Modifier.size(24.dp),
+        )
     }
 }
 
