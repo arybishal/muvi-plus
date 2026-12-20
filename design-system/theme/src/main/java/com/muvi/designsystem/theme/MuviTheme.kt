@@ -128,7 +128,7 @@ private val MuviTypography = Typography(
 
 @Composable
 fun MuviTheme(
-    mode: MuviThemeMode = MuviThemeMode.DARK,
+    mode: MuviThemeMode = MuviThemeMode.SYSTEM,
     dynamicColor: Boolean = false,
     reducedEffects: Boolean = false,
     content: @Composable () -> Unit,

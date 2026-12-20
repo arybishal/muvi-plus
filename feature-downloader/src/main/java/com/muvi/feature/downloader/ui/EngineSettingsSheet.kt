@@ -109,11 +109,13 @@ fun EngineSettingsSheet(engine: MediaEngine, settings: EngineSettings, onDismiss
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             engineState.updateError?.let { error ->
-                Text(
-                    "Last update failed: $error",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
+                SelectionContainer {
+                    Text(
+                        "Engine problem: $error",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             Text("Update channel", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -132,11 +134,18 @@ fun EngineSettingsSheet(engine: MediaEngine, settings: EngineSettings, onDismiss
             )
             Button(
                 onClick = { engine.updateTools(force = true) },
-                enabled = engineState.phase != "updating",
+                enabled = engineState.phase != "updating" && engineState.phase != "checking",
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-                Text(if (engineState.phase == "updating") "Updating engine…" else "Update download engine")
+                Text(
+                    when (engineState.phase) {
+                        "updating" -> "Updating engine…"
+                        "checking" -> "Preparing engine…"
+                        "error" -> "Retry engine update"
+                        else -> "Update download engine"
+                    },
+                )
             }
             SettingSwitch("Keep the engine up to date automatically", settings.autoUpdate) { value ->
                 engine.updateSettings { it.copy(autoUpdate = value) }

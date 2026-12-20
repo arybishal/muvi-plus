@@ -23,7 +23,13 @@ import kotlin.concurrent.write
 class Tools(private val context: Context) {
     private val prefs = context.getSharedPreferences("download-tools", Context.MODE_PRIVATE)
 
+    /** True once an init attempt has finished (successfully or not) — UI must never sit on "checking". */
     @Volatile private var initialized = false
+    @Volatile var ytDlpReady = false
+        private set
+    /** Why yt-dlp init failed, if it did. Surfaced in Settings instead of crashing/stalling. */
+    @Volatile var initError: String? = null
+        private set
     @Volatile var aria2cAvailable = false
         private set
     @Volatile var ffmpegAvailable = false
@@ -39,16 +45,36 @@ class Tools(private val context: Context) {
     private val gateLock = Any()
     private val executionLock = ReentrantReadWriteLock()
 
-    fun ensureReady() {
-        if (initialized) return
+    /**
+     * Initialises yt-dlp/ffmpeg/aria2c. NEVER throws: a native init failure (YoutubeDLException,
+     * UnsatisfiedLinkError, extraction IO error, ...) is recorded in [initError] and reported via the
+     * return value, so callers can show an error state. Previously YoutubeDL.init was unguarded: the
+     * background warm-up swallowed the failure leaving every tool stuck on "checking", and the manual
+     * "Update download engine" tap re-ran init on a pool thread where the uncaught exception killed
+     * the whole process (app closed by itself).
+     * [retry] re-attempts init after a previous failure (manual update tap).
+     */
+    fun ensureReady(retry: Boolean = false): Boolean {
+        if (ytDlpReady) return true
+        if (initialized && !retry) return false
         synchronized(initLock) {
-            if (initialized) return
+            if (ytDlpReady) return true
+            if (initialized && !retry) return false
             val started = System.currentTimeMillis()
-            YoutubeDL.getInstance().init(context)
+            try {
+                YoutubeDL.getInstance().init(context)
+                ytDlpReady = true
+                initError = null
+            } catch (error: Throwable) {
+                ytDlpReady = false
+                initError = EngineStateLogic.describe(error)
+                Log.e(TAG, "yt-dlp init failed", error)
+            }
             ffmpegAvailable = runCatching { FFmpeg.getInstance().init(context); true }.getOrDefault(false)
             aria2cAvailable = runCatching { Aria2c.getInstance().init(context); true }.getOrDefault(false)
             initialized = true
-            Log.i(TAG, "ensureReady took ${System.currentTimeMillis() - started} ms ffmpeg=$ffmpegAvailable aria2c=$aria2cAvailable")
+            Log.i(TAG, "ensureReady took ${System.currentTimeMillis() - started} ms ytDlp=$ytDlpReady ffmpeg=$ffmpegAvailable aria2c=$aria2cAvailable")
+            return ytDlpReady
         }
     }
 
@@ -71,7 +97,12 @@ class Tools(private val context: Context) {
         if (initialized && updateCheckedThisProcess) return
         synchronized(gateLock) {
             if (!initialized) onStatus?.invoke("Preparing download engine…")
-            ensureReady()
+            if (!ensureReady()) {
+                // Init failed: surface it, don't retry on every inspect/download, never throw.
+                lastUpdateError = initError
+                updateCheckedThisProcess = true
+                return
+            }
             if (updateCheckedThisProcess) return
             if (autoUpdate && isStale()) {
                 onStatus?.invoke("Updating download engine…")
@@ -95,7 +126,7 @@ class Tools(private val context: Context) {
 
     /** Engine version; only meaningful after [ensureReady] (null before/without init). */
     fun version(): String? =
-        if (!initialized) prefs.getString("version", null)
+        if (!ytDlpReady) prefs.getString("version", null)
         else runCatching { YoutubeDL.getInstance().version(context) }.getOrNull() ?: prefs.getString("version", null)
 
     /**
@@ -107,28 +138,35 @@ class Tools(private val context: Context) {
      */
     fun update(channel: String = "stable", force: Boolean = false): Result<String?> {
         synchronized(updateLock) {
-            ensureReady()
-            if (!force && !isStale()) {
-                lastUpdateError = null
-                return Result.success(version())
-            }
             busy = true
             return try {
-                val updateChannel =
-                    if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
-                executionLock.write {
-                    YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
+                // Manual update also retries a previously failed init; any failure is a Result, never a crash.
+                if (!ensureReady(retry = force)) {
+                    val failure = IllegalStateException(initError ?: "Download engine could not start on this device.")
+                    lastUpdateError = failure.message
+                    Result.failure(failure)
+                } else if (!force && !isStale()) {
+                    lastUpdateError = null
+                    Result.success(version())
+                } else {
+                    val updateChannel =
+                        if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
+                    executionLock.write {
+                        YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
+                    }
+                    prefs.edit()
+                        .putLong("updatedAt", System.currentTimeMillis())
+                        .putString("version", version())
+                        .apply()
+                    lastUpdateError = null
+                    updateCheckedThisProcess = true
+                    Result.success(version())
                 }
-                prefs.edit()
-                    .putLong("updatedAt", System.currentTimeMillis())
-                    .putString("version", version())
-                    .apply()
-                lastUpdateError = null
-                updateCheckedThisProcess = true
-                Result.success(version())
-            } catch (error: Exception) {
-                lastUpdateError = ErrorMessages.detail(error.message).ifBlank { error.message }
-                Result.failure(error)
+            } catch (error: Throwable) {
+                // Throwable, not Exception: native/linkage Errors must not kill the process either.
+                lastUpdateError = ErrorMessages.detail(error.message).ifBlank { EngineStateLogic.describe(error) }
+                Log.e(TAG, "engine update failed", error)
+                Result.failure(if (error is Exception) error else IllegalStateException(lastUpdateError, error))
             } finally {
                 busy = false
             }
@@ -147,5 +185,31 @@ class Tools(private val context: Context) {
     companion object {
         private const val TAG = "MuviTools"
         const val STALE_MS = 24 * 60 * 60 * 1000L
+    }
+}
+
+/** Pure phase/state mapping for the engine UI, unit-tested without Android/native code. */
+internal object EngineStateLogic {
+    /** Terminal phase after an init/update attempt — never leaves the UI on "checking". */
+    fun phaseAfterAttempt(ytDlpReady: Boolean, updateError: String?): String =
+        if (ytDlpReady && updateError == null) "ready" else "error"
+
+    /** Tool row state: "checking" only while no init attempt has finished and no error is shown. */
+    fun toolState(available: Boolean?, initAttempted: Boolean, phase: String): String = when {
+        available == true -> "ready"
+        available == false -> "unavailable"
+        initAttempted || phase == "error" -> "unavailable"
+        else -> "checking"
+    }
+
+    /** Human, copyable description of any failure, including Errors with no message. */
+    fun describe(error: Throwable): String {
+        val detail = ErrorMessages.detail(error.message)
+        val name = error.javaClass.simpleName.ifBlank { "Error" }
+        return when {
+            detail.isNotBlank() -> detail
+            !error.message.isNullOrBlank() -> error.message!!.trim()
+            else -> "Download engine failed to start ($name)."
+        }
     }
 }

@@ -142,6 +142,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.muvi.core.data.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import com.muvi.designsystem.theme.MuviColors
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -151,9 +152,9 @@ import java.io.FileOutputStream
 import kotlin.math.abs
 
 private val MuviOrange = Color(0xFFFF7A1A)
-private val SheetBackground = Color(0xF216161D)
-private val RowBackground = Color(0x14FFFFFF)
-private val RowSelectedBackground = Color(0x2EFF7A1A)
+// Player sheets follow the app theme (light sheet in light theme, dark/AMOLED in dark):
+// all sheet colors come from MuviColors/MaterialTheme, never hardcoded dark. Only the
+// controls drawn over the video itself stay white-on-dark.
 
 private enum class FrameRateMode(val label: String, val fps: Float) {
     DEFAULT("Default", 0f),
@@ -1073,13 +1074,13 @@ private fun PlayerOverlay(
     onScrubbingChange: (Boolean) -> Unit
 ) {
     val titleStyle = TextStyle(
-        color = Color.White,
+        color = MuviColors.TextPrimary,
         fontSize = 16.sp,
         fontWeight = FontWeight.Medium,
         shadow = Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 6f)
     )
     val timeStyle = TextStyle(
-        color = Color.White,
+        color = MuviColors.TextPrimary,
         fontSize = 13.sp,
         fontFeatureSettings = "tnum",
         shadow = Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 4f)
@@ -1115,7 +1116,7 @@ private fun PlayerOverlay(
                 Icon(
                     Icons.Filled.KeyboardArrowLeft,
                     contentDescription = "Back",
-                    tint = Color.White,
+                    tint = MuviColors.TextPrimary,
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -1199,7 +1200,7 @@ private fun PlayerOverlay(
             if (controller.durationMs > 0L && !controller.seekable) {
                 Text(
                     "This file has no seek index, so the bar can't jump through it.",
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = MuviColors.TextSecondary,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(top = 2.dp)
                 )
@@ -1244,7 +1245,7 @@ private fun PlayerOverlay(
                     Icon(
                         if (controller.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (controller.isPlaying) "Pause" else "Play",
-                        tint = Color.White,
+                        tint = MuviColors.TextPrimary,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -1362,7 +1363,7 @@ private fun PlayerSeekBar(
                 .fillMaxWidth(bufferedFraction.coerceIn(0f, 1f))
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.55f))
+                .background(MuviColors.TextSecondary)
         )
         // Played segment
         Box(
@@ -1396,7 +1397,7 @@ private fun PlayerSeekBar(
             ) {
                 Text(
                     formatPlayerTime((fraction * durationMs).toLong()),
-                    color = Color.White,
+                    color = MuviColors.TextPrimary,
                     style = TextStyle(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1556,14 +1557,14 @@ private fun PlayerSheets(
                 Text(
                     "Size and style apply immediately; playback continues " +
                         "from the same position.",
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = MuviColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
             PlayerSheet.AUDIO_DELAY -> {
                 Text(
                     "Current delay: ${delayLabel(controller.audioDelayMs)}",
-                    color = Color.White,
+                    color = MuviColors.TextPrimary,
                     style = MaterialTheme.typography.titleSmall
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1700,7 +1701,7 @@ private fun PlayerSheets(
                 Text(
                     "Requests a display refresh rate on screens that support " +
                         "it. The video's own frame rate is unchanged.",
-                    color = Color.White.copy(alpha = 0.55f),
+                    color = MuviColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -1720,58 +1721,13 @@ private fun OverflowSheet(
     onRotate: () -> Unit,
     onScreenshot: () -> Unit,
     onHud: (String) -> Unit
-) {
+) {    SheetSectionLabel("Playback")
     SheetRow(
         icon = Icons.Outlined.Speed,
         title = "Playback speed",
         value = "${trimmed(controller.speed)}×",
         showChevron = true,
         onClick = { onSheet(PlayerSheet.SPEED) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.Audiotrack,
-        title = "Audio track",
-        value = controller.audioTracks().firstOrNull { it.selected }?.label,
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.AUDIO) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.Audiotrack,
-        title = "Audio delay",
-        value = delayLabel(controller.audioDelayMs),
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.AUDIO_DELAY) }
-    )
-    SheetRow(
-        icon = Icons.Filled.GraphicEq,
-        title = "Equalizer",
-        value = when {
-            !controller.eqEnabled -> "Off"
-            controller.eqPresetIndex >= 0 ->
-                controller.eqPresetNames.getOrNull(controller.eqPresetIndex) ?: "On"
-            else -> "Custom"
-        },
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.EQUALIZER) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.Subtitles,
-        title = "Subtitles",
-        value = if (controller.subtitleDisabled) {
-            "Off"
-        } else {
-            controller.subtitleTracks().firstOrNull { it.selected }?.label ?: "Off"
-        },
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.SUBTITLES) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.Subtitles,
-        title = "Subtitle size & style",
-        value = "${subtitleSizeLabel(controller.subtitleSize)} · " +
-            controller.subtitleStyle.label,
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.SUBTITLE_STYLE) }
     )
     SheetRow(
         icon = Icons.Outlined.AspectRatio,
@@ -1797,12 +1753,12 @@ private fun OverflowSheet(
             showChevron = true,
             onClick = { onSheet(PlayerSheet.QUEUE) }
         )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SheetChip("Previous", false) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            SheetChip("Previous", false, Modifier.weight(1f)) {
                 controller.playPrevious()
                 onClose()
             }
-            SheetChip("Next", false) {
+            SheetChip("Next", false, Modifier.weight(1f)) {
                 controller.playNext()
                 onClose()
             }
@@ -1854,16 +1810,64 @@ private fun OverflowSheet(
         checked = controller.backgroundPlay,
         onCheckedChange = onBackgroundPlay
     )
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        SheetChip("Frame -1", false) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        SheetChip("Frame -1", false, Modifier.weight(1f)) {
             controller.stepFrame(-1)
             onHud("Frame -1")
         }
-        SheetChip("Frame +1", false) {
+        SheetChip("Frame +1", false, Modifier.weight(1f)) {
             controller.stepFrame(1)
             onHud("Frame +1")
         }
     }
+    SheetSectionLabel("Audio")
+    SheetRow(
+        icon = Icons.Outlined.Audiotrack,
+        title = "Audio track",
+        value = controller.audioTracks().firstOrNull { it.selected }?.label,
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.AUDIO) }
+    )
+    SheetRow(
+        icon = Icons.Outlined.Audiotrack,
+        title = "Audio delay",
+        value = delayLabel(controller.audioDelayMs),
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.AUDIO_DELAY) }
+    )
+    SheetRow(
+        icon = Icons.Filled.GraphicEq,
+        title = "Equalizer",
+        value = when {
+            !controller.eqEnabled -> "Off"
+            controller.eqPresetIndex >= 0 ->
+                controller.eqPresetNames.getOrNull(controller.eqPresetIndex) ?: "On"
+            else -> "Custom"
+        },
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.EQUALIZER) }
+    )
+    SheetSectionLabel("Subtitles")
+    SheetRow(
+        icon = Icons.Outlined.Subtitles,
+        title = "Subtitles",
+        value = if (controller.subtitleDisabled) {
+            "Off"
+        } else {
+            controller.subtitleTracks().firstOrNull { it.selected }?.label ?: "Off"
+        },
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.SUBTITLES) }
+    )
+    SheetRow(
+        icon = Icons.Outlined.Subtitles,
+        title = "Subtitle size & style",
+        value = "${subtitleSizeLabel(controller.subtitleSize)} · " +
+            controller.subtitleStyle.label,
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.SUBTITLE_STYLE) }
+    )
+    SheetSectionLabel("More")
     SheetRow(
         icon = Icons.Outlined.Speed,
         title = "Output frame rate",
@@ -1940,7 +1944,7 @@ private fun EqualizerSheet(controller: PlayerController) {
         ) {
             Text(
                 frequency?.let { formatBandFrequency(it) } ?: "Band ${index + 1}",
-                color = Color.White.copy(alpha = 0.75f),
+                color = MuviColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.width(64.dp)
             )
@@ -1960,7 +1964,7 @@ private fun EqualizerSheet(controller: PlayerController) {
             )
             Text(
                 "${trimmed(value)} dB",
-                color = Color.White.copy(alpha = 0.75f),
+                color = MuviColors.TextSecondary,
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.width(56.dp),
                 textAlign = TextAlign.End
@@ -1973,7 +1977,7 @@ private fun EqualizerSheet(controller: PlayerController) {
 private fun eqSliderColors() = SliderDefaults.colors(
     thumbColor = MuviOrange,
     activeTrackColor = MuviOrange,
-    inactiveTrackColor = Color.White.copy(alpha = 0.25f)
+    inactiveTrackColor = MuviColors.Border
 )
 
 private fun formatBandFrequency(hertz: Float): String =
@@ -1989,8 +1993,8 @@ private fun SheetHost(title: String, onClose: () -> Unit, content: @Composable (
         contentAlignment = Alignment.BottomCenter
     ) {
         Surface(
-            shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-            color = SheetBackground,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            color = MuviColors.Surface,
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(enabled = false) {}
@@ -1999,7 +2003,7 @@ private fun SheetHost(title: String, onClose: () -> Unit, content: @Composable (
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Box(
                     modifier = Modifier
@@ -2007,7 +2011,7 @@ private fun SheetHost(title: String, onClose: () -> Unit, content: @Composable (
                         .width(40.dp)
                         .height(4.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.3f))
+                        .background(MuviColors.Border)
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
@@ -2015,9 +2019,9 @@ private fun SheetHost(title: String, onClose: () -> Unit, content: @Composable (
                 ) {
                     Text(
                         title,
-                        color = Color.White,
-                        style = MaterialTheme.typography.titleMedium.copy(
-                            fontWeight = FontWeight.Bold
+                        color = MuviColors.TextPrimary,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontWeight = FontWeight.SemiBold
                         ),
                         modifier = Modifier.weight(1f)
                     )
@@ -2025,14 +2029,14 @@ private fun SheetHost(title: String, onClose: () -> Unit, content: @Composable (
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(RowBackground)
+                            .background(MuviColors.SurfaceElevated)
                             .clickable(onClick = onClose),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Filled.Close,
                             contentDescription = "Close",
-                            tint = Color.White,
+                            tint = MuviColors.TextPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -2063,10 +2067,10 @@ private fun SheetRow(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) RowSelectedBackground else RowBackground,
+        color = if (selected) MuviColors.AccentDim else MuviColors.SurfaceElevated,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (selected) MuviOrange.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f)
+            if (selected) MuviOrange.copy(alpha = 0.6f) else MuviColors.BorderSubtle
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -2074,21 +2078,21 @@ private fun SheetRow(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (icon != null) {
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = if (selected) MuviOrange else Color.White.copy(alpha = 0.85f),
+                    tint = if (selected) MuviOrange else MuviColors.Accent,
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(12.dp))
             }
             Text(
                 title,
-                color = Color.White,
+                color = MuviColors.TextPrimary,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2097,8 +2101,8 @@ private fun SheetRow(
             if (value != null) {
                 Text(
                     value,
-                    color = Color.White.copy(alpha = 0.6f),
-                    style = MaterialTheme.typography.bodyMedium,
+                    color = MuviColors.TextSecondary,
+                    style = MaterialTheme.typography.bodySmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2117,7 +2121,7 @@ private fun SheetRow(
                 Icon(
                     Icons.Filled.ChevronRight,
                     contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.5f),
+                    tint = MuviColors.TextMuted,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -2134,7 +2138,7 @@ private fun SheetToggleRow(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = RowBackground,
+        color = MuviColors.SurfaceElevated,
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -2142,10 +2146,10 @@ private fun SheetToggleRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall)
+                Text(title, color = MuviColors.TextPrimary, style = MaterialTheme.typography.titleSmall)
                 Text(
                     subtitle,
-                    color = Color.White.copy(alpha = 0.6f),
+                    color = MuviColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -2155,8 +2159,8 @@ private fun SheetToggleRow(
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
                     checkedTrackColor = MuviOrange,
-                    uncheckedThumbColor = Color.White.copy(alpha = 0.8f),
-                    uncheckedTrackColor = Color.White.copy(alpha = 0.25f)
+                    uncheckedThumbColor = MuviColors.TextSecondary,
+                    uncheckedTrackColor = MuviColors.Border
                 )
             )
         }
@@ -2166,29 +2170,30 @@ private fun SheetToggleRow(
 @Composable
 private fun SheetSectionLabel(text: String) {
     Text(
-        text,
-        color = Color.White.copy(alpha = 0.65f),
-        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        modifier = Modifier.padding(top = 6.dp)
+        text.uppercase(),
+        color = MuviColors.Accent,
+        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+        modifier = Modifier.padding(top = 14.dp, bottom = 2.dp, start = 4.dp)
     )
 }
 
 @Composable
-private fun SheetChip(text: String, selected: Boolean, onClick: () -> Unit) {
+private fun SheetChip(text: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = if (selected) RowSelectedBackground else RowBackground,
+        color = if (selected) MuviColors.AccentDim else MuviColors.SurfaceElevated,
         border = androidx.compose.foundation.BorderStroke(
             1.dp,
-            if (selected) MuviOrange.copy(alpha = 0.6f) else Color.White.copy(alpha = 0.08f)
+            if (selected) MuviOrange.copy(alpha = 0.6f) else MuviColors.BorderSubtle
         ),
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
+        modifier = modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
     ) {
         Text(
             text,
-            color = if (selected) MuviOrange else Color.White,
+            color = if (selected) MuviColors.Accent else MuviColors.TextPrimary,
             style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 9.dp)
         )
     }
 }
@@ -2202,13 +2207,13 @@ private fun OptionGrid(options: List<String>, selectedIndex: Int, onSelect: (Int
                 val selected = index == selectedIndex
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (selected) RowSelectedBackground else RowBackground,
+                    color = if (selected) MuviColors.AccentDim else MuviColors.SurfaceElevated,
                     border = androidx.compose.foundation.BorderStroke(
                         1.dp,
                         if (selected) {
                             MuviOrange.copy(alpha = 0.6f)
                         } else {
-                            Color.White.copy(alpha = 0.08f)
+                            MuviColors.BorderSubtle
                         }
                     ),
                     modifier = Modifier
@@ -2218,7 +2223,7 @@ private fun OptionGrid(options: List<String>, selectedIndex: Int, onSelect: (Int
                 ) {
                     Text(
                         label,
-                        color = if (selected) MuviOrange else Color.White,
+                        color = if (selected) MuviColors.Accent else MuviColors.TextPrimary,
                         style = MaterialTheme.typography.labelLarge,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp)
@@ -2232,7 +2237,7 @@ private fun OptionGrid(options: List<String>, selectedIndex: Int, onSelect: (Int
 
 @Composable
 private fun SheetEmpty(text: String) {
-    Text(text, color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodyMedium)
+    Text(text, color = MuviColors.TextSecondary, style = MaterialTheme.typography.bodyMedium)
 }
 
 @Composable
@@ -2243,10 +2248,10 @@ private fun StatRow(label: String, value: String) {
     ) {
         Text(
             label,
-            color = Color.White.copy(alpha = 0.65f),
+            color = MuviColors.TextSecondary,
             style = MaterialTheme.typography.bodyMedium
         )
-        Text(value, color = Color.White, style = MaterialTheme.typography.bodyMedium)
+        Text(value, color = MuviColors.TextPrimary, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

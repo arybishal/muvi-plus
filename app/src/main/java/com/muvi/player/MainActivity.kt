@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as MuviApp).container
         setContent {
             val themeModeName by container.preferences.themeModeFlow
-                .collectAsStateWithLifecycle(initialValue = "dark")
+                .collectAsStateWithLifecycle(initialValue = "system")
             val dynamicColor by container.preferences.dynamicColorFlow
                 .collectAsStateWithLifecycle(initialValue = false)
             val reduced by container.preferences.reducedEffectsFlow
@@ -53,8 +53,8 @@ class MainActivity : ComponentActivity() {
             val mode = when (themeModeName.lowercase()) {
                 "light" -> MuviThemeMode.LIGHT
                 "amoled" -> MuviThemeMode.AMOLED
-                "system" -> MuviThemeMode.SYSTEM
-                else -> MuviThemeMode.DARK
+                "dark" -> MuviThemeMode.DARK
+                else -> MuviThemeMode.SYSTEM
             }
             val dark = when (mode) {
                 MuviThemeMode.LIGHT -> false

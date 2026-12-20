@@ -15,7 +15,7 @@ private val Context.muviDataStore by preferencesDataStore("muvi_settings")
 /** Appearance settings snapshot (theme + accent + visual effects). */
 data class AppearanceSettings(
     /** One of [MuviPreferences.THEME_SYSTEM]/LIGHT/DARK/AMOLED. */
-    val themeMode: String = MuviPreferences.THEME_DARK,
+    val themeMode: String = MuviPreferences.THEME_SYSTEM,
     /** Wallpaper-based dynamic accent (Android 12+). Off = MUVI orange accent. */
     val dynamicColor: Boolean = false,
     val reducedEffects: Boolean = false,
@@ -80,9 +80,9 @@ class MuviPreferences(private val context: Context) {
     private val updateDismissedVersion = stringPreferencesKey("update_dismissed_version")
 
     // ---- Appearance ----
-    /** "system" / "light" / "dark" / "amoled"; defaults to "dark" (dark-first). */
+    /** "system" / "light" / "dark" / "amoled"; defaults to "system" (follows the phone theme). */
     val themeModeFlow: Flow<String> = context.muviDataStore.data.map { prefs ->
-        prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_DARK
+        prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_SYSTEM
     }
     val dynamicColorFlow: Flow<Boolean> =
         context.muviDataStore.data.map { it[dynamicColor] ?: false }
@@ -92,14 +92,14 @@ class MuviPreferences(private val context: Context) {
         context.muviDataStore.data.map { it[onboardingDone] ?: false }
     val appearanceFlow: Flow<AppearanceSettings> = context.muviDataStore.data.map { prefs ->
         AppearanceSettings(
-            themeMode = prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_DARK,
+            themeMode = prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_SYSTEM,
             dynamicColor = prefs[dynamicColor] ?: false,
             reducedEffects = prefs[reducedEffects] ?: false,
         )
     }
 
     suspend fun setThemeMode(mode: String) {
-        val value = mode.takeIf { it in THEME_MODES } ?: THEME_DARK
+        val value = mode.takeIf { it in THEME_MODES } ?: THEME_SYSTEM
         context.muviDataStore.edit { it[themeMode] = value }
     }
 

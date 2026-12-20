@@ -63,7 +63,9 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -160,6 +162,9 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var sortDialogOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<VideoItem?>(null) }
+    var folderOptions by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
+    var renamingFolder by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
+    var deletingFolder by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
     var deleting by remember { mutableStateOf<List<VideoItem>?>(null) }
     var pendingRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
 
@@ -186,6 +191,8 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         scope.launch {
             when (val result = repository.renameVideo(video, newName)) {
                 VideoFileResult.Success -> {
+                    // Live update first, then rescan reconciles with storage.
+                    items = items.map { if (it.id == video.id) it.copy(title = newName.trim()) else it }
                     renaming = null
                     refresh()
                 }
@@ -212,7 +219,10 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         val rest = targets.drop(1)
         scope.launch {
             when (val result = repository.deleteVideo(head)) {
-                VideoFileResult.Success -> deleteVideos(rest, allowConsent)
+                VideoFileResult.Success -> {
+                    items = items.filterNot { it.id == head.id }
+                    deleteVideos(rest, allowConsent)
+                }
                 is VideoFileResult.NeedsConsent -> if (allowConsent) {
                     pendingRetry = { deleteVideos(targets, allowConsent = false) }
                     consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
@@ -223,6 +233,57 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 is VideoFileResult.Failure -> {
                     showToast(result.message)
                     deleteVideos(rest, allowConsent)
+                }
+            }
+        }
+    }
+
+    fun renameFolder(folder: String, videos: List<VideoItem>, newName: String, allowConsent: Boolean = true) {
+        val trimmed = newName.trim()
+        scope.launch {
+            when (val result = repository.renameFolder(videos, trimmed)) {
+                VideoFileResult.Success -> {
+                    // Live rename in the list, then rescan reconciles with storage.
+                    val ids = videos.map { it.id }.toSet()
+                    items = items.map { if (it.id in ids) it.copy(folder = trimmed) else it }
+                    if (selectedFolder == folder) selectedFolder = trimmed
+                    renamingFolder = null
+                    showToast("Folder renamed to \"$trimmed\"")
+                    refresh()
+                }
+                is VideoFileResult.NeedsConsent -> if (allowConsent) {
+                    pendingRetry = { renameFolder(folder, videos, trimmed, allowConsent = false) }
+                    consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
+                } else {
+                    showToast("Permission denied — folder not renamed")
+                }
+                is VideoFileResult.Failure -> showToast(result.message)
+            }
+        }
+    }
+
+    fun deleteFolder(folder: String, videos: List<VideoItem>, allowConsent: Boolean = true) {
+        // Optimistic: the folder disappears from the list immediately; a denied consent
+        // or failure restores it via rescan below.
+        val ids = videos.map { it.id }.toSet()
+        items = items.filterNot { it.id in ids }
+        if (selectedFolder == folder) selectedFolder = null
+        scope.launch {
+            when (val result = repository.deleteFolder(videos)) {
+                VideoFileResult.Success -> {
+                    showToast("Folder \"$folder\" deleted")
+                    refresh()
+                }
+                is VideoFileResult.NeedsConsent -> if (allowConsent) {
+                    pendingRetry = { deleteFolder(folder, videos, allowConsent = false) }
+                    consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
+                } else {
+                    showToast("Permission denied — folder not deleted")
+                    refresh()
+                }
+                is VideoFileResult.Failure -> {
+                    showToast(result.message)
+                    refresh()
                 }
             }
         }
@@ -413,7 +474,8 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
             when {
                 filter == VideoFilter.FOLDERS && selectedFolder == null -> FolderList(
                     folders = folders,
-                    onPick = { selectedFolder = it }
+                    onPick = { selectedFolder = it },
+                    onOptions = { name, list -> folderOptions = name to list }
                 )
 
                 filtered.isEmpty() -> Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
@@ -587,6 +649,46 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 }) { Text("Delete", color = MuviColors.Danger) }
             },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } }
+        )
+    }
+
+    folderOptions?.let { (folder, videos) ->
+        FolderOptionsSheet(
+            folder = folder,
+            videos = videos,
+            onDismiss = { folderOptions = null },
+            onRename = { folderOptions = null; renamingFolder = folder to videos },
+            onDelete = { folderOptions = null; deletingFolder = folder to videos }
+        )
+    }
+
+    renamingFolder?.let { (folder, videos) ->
+        RenameFolderDialog(
+            folder = folder,
+            onDismiss = { renamingFolder = null },
+            onConfirm = { newName -> renameFolder(folder, videos, newName) }
+        )
+    }
+
+    deletingFolder?.let { (folder, videos) ->
+        val size = videos.sumOf { it.sizeBytes }
+        AlertDialog(
+            onDismissRequest = { deletingFolder = null },
+            title = { Text("Delete folder?") },
+            text = {
+                Text(
+                    "\"$folder\" and its ${videos.size} ${if (videos.size == 1) "video" else "videos"}" +
+                        (if (size > 0) " (${formatSize(size)})" else "") +
+                        " will be deleted from your phone storage. This cannot be undone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingFolder = null
+                    deleteFolder(folder, videos)
+                }) { Text("Delete folder", color = MuviColors.Danger) }
+            },
+            dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("Cancel") } }
         )
     }
 }
@@ -1068,7 +1170,8 @@ private fun VideoShelfCard(
 @Composable
 private fun FolderList(
     folders: List<Map.Entry<String, List<VideoItem>>>,
-    onPick: (String) -> Unit
+    onPick: (String) -> Unit,
+    onOptions: (String, List<VideoItem>) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -1087,7 +1190,10 @@ private fun FolderList(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(MuviRadius.md))
-                        .clickable { onPick(folderName) },
+                        .combinedClickable(
+                            onClick = { onPick(folderName) },
+                            onLongClick = { onOptions(folderName, list) }
+                        ),
                     padding = 12.dp
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1117,6 +1223,13 @@ private fun FolderList(
                                 ).joinToString(" • "),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MuviColors.TextSecondary
+                            )
+                        }
+                        IconButton(onClick = { onOptions(folderName, list) }) {
+                            Icon(
+                                Icons.Filled.MoreVert,
+                                contentDescription = "Folder options for $folderName",
+                                tint = MuviColors.TextSecondary
                             )
                         }
                     }
@@ -1321,4 +1434,97 @@ internal fun formatDuration(ms: Long): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FolderOptionsSheet(
+    folder: String,
+    videos: List<VideoItem>,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MuviSpacing.md).padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(MuviRadius.sm),
+                    color = MuviColors.AccentContainer,
+                    modifier = Modifier.size(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Outlined.Folder, contentDescription = null, tint = MuviColors.Accent)
+                    }
+                }
+                Spacer(Modifier.width(MuviSpacing.md))
+                Column {
+                    Text(folder, style = MaterialTheme.typography.titleMedium, color = MuviColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(
+                            if (videos.size == 1) "1 video" else "${videos.size} videos",
+                            videos.sumOf { it.sizeBytes }.takeIf { it > 0L }?.let { formatSize(it) }
+                        ).joinToString(" • "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MuviColors.TextSecondary
+                    )
+                }
+            }
+            Spacer(Modifier.height(MuviSpacing.sm))
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(MuviRadius.md)).clickable { onRename() }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Edit, contentDescription = null, tint = MuviColors.Accent)
+                Spacer(Modifier.width(MuviSpacing.md))
+                Text("Rename folder", style = MaterialTheme.typography.bodyLarge, color = MuviColors.TextPrimary)
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(MuviRadius.md)).clickable { onDelete() }
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Outlined.Delete, contentDescription = null, tint = MuviColors.Danger)
+                Spacer(Modifier.width(MuviSpacing.md))
+                Text("Delete folder", style = MaterialTheme.typography.bodyLarge, color = MuviColors.Danger)
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameFolderDialog(folder: String, onDismiss: () -> Unit, onConfirm: (String) -> Unit) {
+    var name by remember(folder) { mutableStateOf(folder) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename folder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Folder name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Text(
+                    text = "The folder on your phone gets the same new name.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MuviColors.TextSecondary
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank() && name.trim() != folder
+            ) { Text("Rename") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

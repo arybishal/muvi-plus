@@ -301,6 +301,18 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
         maxHeight = if (c.isNull(12)) null else c.getInt(12), entryCount = if (c.isNull(13)) null else c.getInt(13),
     )
 
+    /** Updates the folder label of the given videos after a folder rename. */
+    suspend fun renameFolder(ids: List<String>, folder: String) = withContext(Dispatchers.IO) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            ids.forEach { id -> db.execSQL("UPDATE media_items SET folder=? WHERE id=?", arrayOf<Any?>(folder, id)) }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     suspend fun deleteMedia(id: String) = withContext(Dispatchers.IO) {
         writableDatabase.execSQL("DELETE FROM media_items WHERE id=?", arrayOf(id))
     }

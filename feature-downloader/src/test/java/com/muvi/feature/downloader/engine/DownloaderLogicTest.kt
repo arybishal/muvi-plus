@@ -156,3 +156,25 @@ class CookiesTest {
         assertEquals(0, Providers.countValidCookies("hello world"))
     }
 }
+
+class EngineStateLogicTest {
+    @Test fun phaseResolvesToReadyOrErrorNeverChecking() {
+        assertEquals("ready", EngineStateLogic.phaseAfterAttempt(ytDlpReady = true, updateError = null))
+        assertEquals("error", EngineStateLogic.phaseAfterAttempt(ytDlpReady = false, updateError = null))
+        assertEquals("error", EngineStateLogic.phaseAfterAttempt(ytDlpReady = true, updateError = "boom"))
+        assertEquals("error", EngineStateLogic.phaseAfterAttempt(ytDlpReady = false, updateError = "boom"))
+    }
+
+    @Test fun toolStateCheckingOnlyBeforeFirstAttempt() {
+        assertEquals("checking", EngineStateLogic.toolState(null, initAttempted = false, phase = "checking"))
+        assertEquals("unavailable", EngineStateLogic.toolState(null, initAttempted = true, phase = "error"))
+        assertEquals("unavailable", EngineStateLogic.toolState(null, initAttempted = false, phase = "error"))
+        assertEquals("ready", EngineStateLogic.toolState(true, initAttempted = true, phase = "ready"))
+        assertEquals("unavailable", EngineStateLogic.toolState(false, initAttempted = true, phase = "ready"))
+    }
+
+    @Test fun describeHandlesErrorsWithoutMessage() {
+        assertTrue(EngineStateLogic.describe(UnsatisfiedLinkError()).contains("UnsatisfiedLinkError"))
+        assertTrue(EngineStateLogic.describe(IllegalStateException("init blew up")).contains("init blew up"))
+    }
+}

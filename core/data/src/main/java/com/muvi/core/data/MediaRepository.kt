@@ -169,6 +169,117 @@ class MediaRepository(context: Context) {
         VideoFileResult.Success
     }
 
+
+    /**
+     * Renames a folder by moving its videos to a sibling folder with the new name
+     * (MediaStore RELATIVE_PATH on Android 10+, real directory rename for file:// rows).
+     * Scoped-storage consent is requested once for the whole batch on Android 11+;
+     * retry the call after consent. Never throws.
+     */
+    suspend fun renameFolder(videos: List<VideoItem>, newName: String): VideoFileResult = withContext(Dispatchers.IO) {
+        val trimmed = newName.trim()
+        if (trimmed.isEmpty()) return@withContext VideoFileResult.Failure("Folder name cannot be empty")
+        if (trimmed.any { it in "/\\:*?\"<>|" } || trimmed == "." || trimmed == "..") {
+            return@withContext VideoFileResult.Failure("Folder name cannot contain / \\ : * ? \" < > |")
+        }
+        if (videos.isEmpty()) return@withContext VideoFileResult.Failure("This folder has no videos")
+        val contentUris = videos.map { Uri.parse(it.uri) }.filter { it.scheme?.lowercase() == ContentResolver.SCHEME_CONTENT }
+        val fileVideos = videos.filter { Uri.parse(it.uri).scheme?.lowercase() == ContentResolver.SCHEME_FILE }
+        try {
+            if (contentUris.isNotEmpty()) {
+                if (Build.VERSION.SDK_INT < 29) {
+                    // Pre-scoped-storage: rename the real directory when all files share one parent.
+                    val parents = contentUris.mapNotNull { mediaStorePath(it)?.let { path -> File(path).parentFile } }.distinctBy { it.absolutePath }
+                    val parent = parents.singleOrNull()
+                        ?: return@withContext VideoFileResult.Failure("These videos are in different places, so the folder cannot be renamed")
+                    val target = File(parent.parentFile, trimmed)
+                    if (target.exists() && target.canonicalPath != parent.canonicalPath) {
+                        return@withContext VideoFileResult.Failure("A folder with that name already exists")
+                    }
+                    if (!parent.renameTo(target)) return@withContext VideoFileResult.Failure("Could not rename this folder")
+                    MediaScannerConnection.scanFile(appContext, target.listFiles()?.map { it.absolutePath }?.toTypedArray() ?: emptyArray(), null, null)
+                } else {
+                    for (uri in contentUris) {
+                        val current = relativePathOf(uri)
+                        val segments = current.split('/').filter { it.isNotBlank() }
+                        val moved = (segments.dropLast(1) + trimmed).joinToString("/") + "/"
+                        val values = ContentValues().apply { put(MediaStore.MediaColumns.RELATIVE_PATH, moved) }
+                        appContext.contentResolver.update(uri, values, null, null)
+                    }
+                }
+            }
+            if (fileVideos.isNotEmpty()) {
+                val parents = fileVideos.mapNotNull { Uri.parse(it.uri).path?.let { path -> File(path).parentFile } }.distinctBy { it.absolutePath }
+                val parent = parents.singleOrNull()
+                    ?: return@withContext VideoFileResult.Failure("These videos are in different places, so the folder cannot be renamed")
+                val target = File(parent.parentFile, trimmed)
+                if (target.exists() && target.canonicalPath != parent.canonicalPath) {
+                    return@withContext VideoFileResult.Failure("A folder with that name already exists")
+                }
+                if (!parent.renameTo(target)) return@withContext VideoFileResult.Failure("Could not rename this folder")
+            }
+        } catch (e: SecurityException) {
+            batchConsent(contentUris, write = true)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
+            consentFor(e)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
+            return@withContext VideoFileResult.Failure("Permission is needed to rename this folder")
+        } catch (e: Exception) {
+            return@withContext VideoFileResult.Failure(e.message ?: "Could not rename this folder")
+        }
+        db.renameFolder(videos.map { it.id }, trimmed)
+        lastVideoScanAt = null
+        VideoFileResult.Success
+    }
+
+    /**
+     * Deletes every video in a folder from storage and the library. On Android 11+ a single
+     * system consent covers the batch (the system performs the delete; the retry call then
+     * just cleans the library rows). Never throws, never silent: failures come back as
+     * [VideoFileResult.Failure]/[VideoFileResult.NeedsConsent].
+     */
+    suspend fun deleteFolder(videos: List<VideoItem>): VideoFileResult = withContext(Dispatchers.IO) {
+        if (videos.isEmpty()) return@withContext VideoFileResult.Success
+        val contentUris = videos.map { Uri.parse(it.uri) }.filter { it.scheme?.lowercase() == ContentResolver.SCHEME_CONTENT }
+        try {
+            for (video in videos) {
+                val uri = Uri.parse(video.uri)
+                when (uri.scheme?.lowercase()) {
+                    ContentResolver.SCHEME_CONTENT -> appContext.contentResolver.delete(uri, null, null)
+                    ContentResolver.SCHEME_FILE -> uri.path?.let { path ->
+                        val file = File(path)
+                        if (file.exists() && !file.delete()) {
+                            return@withContext VideoFileResult.Failure("Could not delete \"${video.title}\"")
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+        } catch (e: SecurityException) {
+            batchConsent(contentUris, write = false)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
+            consentFor(e)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
+            return@withContext VideoFileResult.Failure("Permission is needed to delete this folder")
+        } catch (e: Exception) {
+            return@withContext VideoFileResult.Failure(e.message ?: "Could not delete this folder")
+        }
+        videos.forEach { db.deleteMedia(it.id) }
+        lastVideoScanAt = null
+        VideoFileResult.Success
+    }
+
+    private fun relativePathOf(uri: Uri): String = runCatching {
+        appContext.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.RELATIVE_PATH), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0).orEmpty() else ""
+        }.orEmpty()
+    }.getOrDefault("")
+
+    /** One system consent for a batch write/delete (Android 11+), or null when unavailable. */
+    private fun batchConsent(uris: List<Uri>, write: Boolean): IntentSender? {
+        if (Build.VERSION.SDK_INT < 30 || uris.isEmpty()) return null
+        return runCatching {
+            if (write) MediaStore.createWriteRequest(appContext.contentResolver, uris).intentSender
+            else MediaStore.createDeleteRequest(appContext.contentResolver, uris).intentSender
+        }.getOrNull()
+    }
+
     private fun mediaStorePath(uri: Uri): String? = runCatching {
         appContext.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null

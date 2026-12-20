@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -139,7 +138,7 @@ fun SettingsScreen(
     LaunchedEffect(controller) { controller.restore() }
 
     val themeMode by prefs.themeModeFlow.collectAsStateWithLifecycle(
-        initialValue = MuviPreferences.THEME_DARK,
+        initialValue = MuviPreferences.THEME_SYSTEM,
     )
     val dynamicColor by prefs.dynamicColorFlow.collectAsStateWithLifecycle(initialValue = false)
     val reduced by prefs.reducedEffectsFlow.collectAsStateWithLifecycle(
@@ -196,7 +195,7 @@ fun SettingsScreen(
                 ChoiceRow(
                     icon = Icons.Outlined.DarkMode,
                     title = "Theme",
-                    subtitle = "Dark is the MUVI look; AMOLED is true black.",
+                    subtitle = "System follows your phone theme; AMOLED is true black.",
                     options = listOf(
                         MuviPreferences.THEME_SYSTEM to "System",
                         MuviPreferences.THEME_LIGHT to "Light",
@@ -852,10 +851,11 @@ private fun ChoiceRow(
             }
         }
         Spacer(Modifier.height(10.dp))
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = if (icon != null) Modifier.padding(start = 56.dp) else Modifier,
+        // One equal-weight row: all options always fit on a single line (no wrapping),
+        // even System/Light/Dark/AMOLED on a ~360dp phone.
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
             options.forEach { (value, label) ->
                 val isSelected = value == selected
@@ -866,17 +866,19 @@ private fun ChoiceRow(
                     } else {
                         MaterialTheme.colorScheme.surfaceContainerHigh
                     },
-                    modifier = Modifier.clickable { onSelect(value) },
+                    modifier = Modifier.weight(1f).clickable { onSelect(value) },
                 ) {
                     Text(
                         label,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimary
                         } else {
                             MuviColors.TextSecondary
                         },
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        maxLines = 1,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                     )
                 }
             }

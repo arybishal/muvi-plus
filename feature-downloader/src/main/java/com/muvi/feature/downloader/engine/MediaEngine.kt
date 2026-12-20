@@ -68,6 +68,9 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     )
     val tools: StateFlow<List<ToolStatus>> = _tools.asStateFlow()
 
+    @Volatile private var phaseWatchdogToken = 0L
+
+    private val updatingTools = java.util.concurrent.atomic.AtomicBoolean(false)
     private val _hasCookies = MutableStateFlow(false)
     val hasCookies: StateFlow<Boolean> = _hasCookies.asStateFlow()
 
@@ -101,7 +104,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         scope.scheduleWithFixedDelay({ runCatching { tick() } }, 2, 2, TimeUnit.SECONDS)
         // Warm up init + update check in the background; the first inspect/download also gates on
         // awaitEngineReady(), so it can never race ahead with the stale bundled engine.
-        pool.execute { runCatching { awaitEngineReady() } }
+        pool.execute { awaitEngineReady() } // awaitEngineReady never throws; failures publish an error state
     }
 
     /**
@@ -109,41 +112,71 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
      * [onStatus] receives human phase text for the UI. Safe to call from any background thread.
      */
     internal fun awaitEngineReady(onStatus: ((String) -> Unit)? = null) {
-        val settings = _settings.value
-        engineTools.ensureReadyAndUpdated(settings.channel, settings.autoUpdate) { phase ->
-            publishTools(phase = if (phase.contains("Updating")) "updating" else "checking")
-            onStatus?.invoke(phase)
+        try {
+            val settings = _settings.value
+            engineTools.ensureReadyAndUpdated(settings.channel, settings.autoUpdate) { phase ->
+                publishTools(phase = if (phase.contains("Updating")) "updating" else "checking")
+                onStatus?.invoke(phase)
+            }
+        } catch (error: Throwable) {
+            // Belt and braces: init/update already convert failures to state, but this gate is
+            // called from warm-up, inspect and download threads — it must never kill the process
+            // or leave the UI stuck on "checking".
+            Log.e(TAG, "engine readiness check failed", error)
+            noteError(EngineStateLogic.describe(error))
         }
-        publishTools(phase = if (engineTools.lastUpdateError != null) "error" else "ready")
+        publishTools(
+            phase = EngineStateLogic.phaseAfterAttempt(engineTools.ytDlpReady, engineTools.lastUpdateError),
+        )
     }
 
-    private fun publishTools(phase: String) {
+    /**
+     * Publishes tool/engine state. "checking"/"updating" get a watchdog: if no terminal state
+     * arrives within [PHASE_TIMEOUT_MS] (hung native init/update), an error state is published
+     * instead of spinning forever; a late real result still overwrites it.
+     */
+    private fun publishTools(phase: String, errorOverride: String? = null) {
+        val token = ++phaseWatchdogToken
+        if (phase == "checking" || phase == "updating") {
+            scope.schedule({
+                if (phaseWatchdogToken == token && _engineState.value.phase == phase) {
+                    val message = "Download engine is taking too long to ${if (phase == "updating") "update" else "start"}. " +
+                        "Check your connection, then tap Update download engine to retry."
+                    noteError(message)
+                    publishTools(phase = "error", errorOverride = message)
+                }
+            }, PHASE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        }
         val version = engineTools.version()
-        val ffmpeg = if (engineTools.isInitialized) engineTools.ffmpegAvailable else null
-        val aria = if (engineTools.isInitialized) engineTools.aria2cAvailable else null
+        val attempted = engineTools.isInitialized
+        val ffmpeg = if (attempted) engineTools.ffmpegAvailable else null
+        val aria = if (attempted) engineTools.aria2cAvailable else null
+        val failure = errorOverride ?: engineTools.initError ?: engineTools.lastUpdateError
         _engineState.value = _engineState.value.copy(
             phase = phase,
             version = version,
             lastUpdatedAt = engineTools.lastUpdatedAt(),
-            updateError = engineTools.lastUpdateError?.let { ErrorMessages.friendly(it) },
+            updateError = failure?.let { ErrorMessages.friendly(it) },
             ffmpegAvailable = ffmpeg,
             aria2cAvailable = aria,
         )
         _tools.value = listOf(
             ToolStatus(
-                "yt-dlp", phase, version,
-                engineTools.lastUpdateError?.let { "Update failed: ${ErrorMessages.friendly(it)}" },
+                "yt-dlp",
+                if (phase == "error" && !engineTools.ytDlpReady) "error" else phase,
+                version,
+                failure?.takeIf { phase == "error" }?.let { ErrorMessages.friendly(it) },
             ),
             ToolStatus(
                 "ffmpeg",
-                when (ffmpeg) { true -> "ready"; false -> "unavailable"; null -> "checking" },
+                EngineStateLogic.toolState(ffmpeg, attempted, phase),
                 null,
                 if (ffmpeg == false) "Merging/converting unavailable on this device; single-file formats are used." else null,
             ),
-            ToolStatus("photo engine", if (engineTools.isInitialized) "ready" else "checking", null),
+            ToolStatus("photo engine", EngineStateLogic.toolState(if (attempted) engineTools.ytDlpReady else null, attempted, phase), null),
             ToolStatus(
                 "aria2c",
-                when (aria) { true -> "ready"; false -> "unavailable"; null -> "checking" },
+                EngineStateLogic.toolState(aria, attempted, phase),
                 null,
                 if (aria == false) "Multi-connection transfers unavailable; standard downloader is used." else null,
             ),
@@ -773,16 +806,36 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     companion object {
         private const val TAG = "MuviEngine"
         private const val INFO_JSON_FRESH_MS = 30 * 60_000L
+        private const val PHASE_TIMEOUT_MS = 90_000L
 
     }
 
-    /** Refreshes yt-dlp from its channel; progress/result are reflected in [tools] and [engineState]. */
+    /**
+     * Refreshes yt-dlp from its channel; progress/result are reflected in [tools] and [engineState].
+     * Single-flight and crash-proof: any failure (including native Errors) becomes a visible,
+     * copyable error state — this tap must never close the app.
+     */
     fun updateTools(force: Boolean = false) {
+        if (!updatingTools.compareAndSet(false, true)) return
         publishTools(phase = "updating")
         pool.execute {
-            val result = engineTools.update(_settings.value.channel, force)
-            if (result.isFailure) noteError(result.exceptionOrNull()?.message)
-            publishTools(phase = if (result.isSuccess) "ready" else "error")
+            try {
+                val result = engineTools.update(_settings.value.channel, force)
+                if (result.isFailure) {
+                    val message = result.exceptionOrNull()?.message ?: engineTools.lastUpdateError
+                    noteError(message)
+                    publishTools(phase = "error", errorOverride = message)
+                } else {
+                    publishTools(phase = "ready")
+                }
+            } catch (error: Throwable) {
+                Log.e(TAG, "engine update failed", error)
+                val message = EngineStateLogic.describe(error)
+                noteError(message)
+                publishTools(phase = "error", errorOverride = message)
+            } finally {
+                updatingTools.set(false)
+            }
         }
     }
 
