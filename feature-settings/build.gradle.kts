@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.androidx.material.icons)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
+    testImplementation(libs.junit)
 }
 
 kotlin {

@@ -84,38 +84,65 @@ object ArgsPolicy {
         }
     }
 
-    /** The format selection and the options of a download, in the order the engine receives them. */
-    fun download(request: FormatRequest, options: DownloadOptions): List<Arg> = buildList {
+    /**
+     * The format selection and the options of a download, in the order the engine receives them.
+     * When [ffmpegAvailable] is false the job degrades instead of failing at merge time: embeds are
+     * skipped, video prefers a single progressive file (no merge), audio keeps the site's own format
+     * (no extract/convert). [clearFormatId] drops a pinned format that vanished since inspection.
+     */
+    fun download(
+        request: FormatRequest,
+        options: DownloadOptions,
+        ffmpegAvailable: Boolean = true,
+        clearFormatId: Boolean = false,
+    ): List<Arg> = buildList {
+        val effectiveOptions = if (ffmpegAvailable) options else options.copy(
+            embedThumbnail = false, embedMetadata = false, embedChapters = false,
+            subtitles = options.subtitles.copy(embed = false),
+            sponsorBlock = if (options.sponsorBlock == "remove") "mark" else options.sponsorBlock,
+        )
         when (request) {
             is FormatRequest.Video -> {
-                add(Arg("--format", videoSelector(request)))
-                add(Arg("--merge-output-format", request.container))
-                // Phone hardware decodes H.264/AAC far more reliably than AV1 or VP9 + Opus in an MP4, and a
-                // file the player cannot decode is a broken download even when the transfer succeeded.
-                add(Arg("--format-sort", if (request.codec == "auto") "vcodec:h264,acodec:aac" else "vcodec:${request.codec},acodec:aac"))
+                add(Arg("--format", videoSelector(request, ffmpegAvailable, clearFormatId)))
+                if (ffmpegAvailable) add(Arg("--merge-output-format", request.container))
+                // Resolution/fps first: codec preference must never pick a low-res H.264 over a
+                // high-res VP9/AV1. Within the same resolution, H.264/AAC decode most reliably.
+                val codec = if (request.codec == "auto") "h264" else request.codec
+                add(Arg("--format-sort", "res,fps,vcodec:$codec,acodec:aac"))
             }
             is FormatRequest.Audio -> {
-                request.formatId?.let { add(Arg("--format", it)) }
-                if (request.target != "best") {
+                // Audio-only selector: never download the full video just to extract its audio.
+                val pinned = request.formatId?.takeUnless { clearFormatId }
+                add(Arg("--format", if (pinned != null) "$pinned/ba/b" else "ba/b"))
+                if (ffmpegAvailable && request.target != "best") {
                     add(Arg("--extract-audio"))
                     add(Arg("--audio-format", request.target))
+                    add(Arg("--audio-quality", if (request.quality == "best") "0" else "${request.quality}K"))
                 }
-                add(Arg("--audio-quality", if (request.quality == "best") "0" else "${request.quality}K"))
             }
             is FormatRequest.Gallery -> Unit
         }
-        addAll(optionArgs(options, request !is FormatRequest.Audio))
+        addAll(optionArgs(effectiveOptions, request !is FormatRequest.Audio))
     }
 
-    private fun videoSelector(request: FormatRequest.Video): String {
-        val id = request.formatId
+    private fun videoSelector(request: FormatRequest.Video, ffmpegAvailable: Boolean, clearFormatId: Boolean): String {
+        val id = request.formatId?.takeUnless { clearFormatId }
         val height = request.maxHeight
+        if (!ffmpegAvailable) {
+            // Progressive single file only; merging separate video+audio needs ffmpeg.
+            return if (height != null) "b[height<=$height]/b" else "b"
+        }
         return when {
-            id != null -> "$id+bestaudio/$id/best"
+            // Pinned format may be gone at download time: fall back to the best at that height, then best.
+            id != null && height != null -> "$id+bestaudio/$id/bv*[height<=$height]+ba/b[height<=$height]/b"
+            id != null -> "$id+bestaudio/$id/bv*+ba/b"
             height != null -> "bv*[height<=$height]+ba/b[height<=$height]/b"
             else -> "bv*+ba/b"
         }
     }
+
+    /** Escapes a literal title for an output template: a raw % would start a template field. */
+    fun escapeTemplate(name: String): String = name.replace("%", "%%")
 
     private fun optionArgs(options: DownloadOptions, video: Boolean): List<Arg> = buildList {
         if (options.embedThumbnail) add(Arg("--embed-thumbnail"))
@@ -146,7 +173,7 @@ object ArgsPolicy {
         add(Arg("--ignore-config"))
         add(Arg("--newline"))
         add(Arg("--no-colors"))
-        add(Arg("--no-warnings"))
+        // No --no-warnings: extractor warnings (PO-token, SABR, client changes) are the diagnosis.
         add(Arg("--progress"))
         add(Arg("--progress-template", progressTemplate))
         add(Arg("--print", "after_move:filepath"))
@@ -158,14 +185,14 @@ object ArgsPolicy {
     }
 
     fun reliability(fragments: Int): List<Arg> = listOf(
-        Arg("--retries", "10"), Arg("--fragment-retries", "10"), Arg("--extractor-retries", "3"),
-        Arg("--retry-sleep", "exp=1:20"), Arg("--retry-sleep", "fragment:exp=1:20"),
-        Arg("--socket-timeout", "20"), Arg("--concurrent-fragments", fragments.coerceIn(1, 16).toString()),
+        Arg("--retries", "5"), Arg("--fragment-retries", "5"), Arg("--extractor-retries", "2"),
+        Arg("--retry-sleep", "exp=2:30"), Arg("--retry-sleep", "fragment:exp=2:30"),
+        Arg("--socket-timeout", "30"), Arg("--concurrent-fragments", fragments.coerceIn(1, 8).toString()),
         Arg("--continue"),
     )
 
     /** aria2c for plain http(s) streams only; HLS/DASH stay on the native downloader. */
-    fun aria2c(caCertificate: String?, connections: Int = 8): List<Arg> = listOf(
+    fun aria2c(caCertificate: String?, connections: Int = 4): List<Arg> = listOf(
         Arg("--downloader", "http:libaria2c.so"),
         Arg("--downloader", "m3u8:native"),
         Arg("--downloader", "dash:native"),
@@ -179,7 +206,7 @@ object ArgsPolicy {
     )
 
     /** YouTube pacing: space out the metadata requests of a burst of video jobs. */
-    fun pacing(youtube: Boolean): List<Arg> = if (youtube) listOf(Arg("--sleep-requests", "0.75")) else emptyList()
+    fun pacing(youtube: Boolean): List<Arg> = if (youtube) listOf(Arg("--sleep-requests", "1")) else emptyList()
 
     fun cookies(file: File): List<Arg> = listOf(Arg("--cookies", file.absolutePath))
 

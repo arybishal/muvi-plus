@@ -1,15 +1,24 @@
 package com.muvi.feature.downloader.engine
 
 import android.content.Context
+import android.util.Log
 import com.yausername.aria2c.Aria2c
 import com.yausername.ffmpeg.FFmpeg
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.read
+import kotlin.concurrent.write
 
 /**
  * The three bundled engines: yt-dlp (with its Python runtime), ffmpeg (merge/convert/embed) and aria2c
  * (multi-connection transfers). Initialising extracts the packages on first launch; the yt-dlp program
- * itself is refreshed from the stable channel because sites change their players constantly.
+ * itself is refreshed from its channel because sites change their players constantly — the bundled copy
+ * goes stale within weeks, so the first inspect/download of a process waits for init + the update check
+ * (see [ensureReadyAndUpdated]) instead of racing it with an old binary.
+ *
+ * Update vs execute are serialized with a read/write lock: any number of yt-dlp executions may run
+ * (read), an update waits for them and blocks new ones (write) so the payload is never replaced mid-run.
  */
 class Tools(private val context: Context) {
     private val prefs = context.getSharedPreferences("download-tools", Context.MODE_PRIVATE)
@@ -21,9 +30,14 @@ class Tools(private val context: Context) {
         private set
     @Volatile var busy = false
         private set
+    @Volatile var lastUpdateError: String? = null
+        private set
+    @Volatile private var updateCheckedThisProcess = false
 
     private val initLock = Any()
     private val updateLock = Any()
+    private val gateLock = Any()
+    private val executionLock = ReentrantReadWriteLock()
 
     fun ensureReady() {
         if (initialized) return
@@ -34,9 +48,44 @@ class Tools(private val context: Context) {
             ffmpegAvailable = runCatching { FFmpeg.getInstance().init(context); true }.getOrDefault(false)
             aria2cAvailable = runCatching { Aria2c.getInstance().init(context); true }.getOrDefault(false)
             initialized = true
-            android.util.Log.i("MuviTools", "ensureReady took ${System.currentTimeMillis() - started} ms")
+            Log.i(TAG, "ensureReady took ${System.currentTimeMillis() - started} ms ffmpeg=$ffmpegAvailable aria2c=$aria2cAvailable")
         }
     }
+
+    val isInitialized: Boolean get() = initialized
+
+    /** Runs a yt-dlp execution under the read lock so an update can never replace the payload mid-run. */
+    fun <T> withExecution(block: () -> T): T = executionLock.read(block)
+
+    /**
+     * Gate for the first inspect/download of the process: blocks until the engine is initialised and,
+     * when [autoUpdate] is on and the last successful update is stale, until the update attempt has
+     * finished. A failed update does not block work — it is recorded in [lastUpdateError] and surfaced
+     * in the UI while the bundled engine is used. Later calls return immediately.
+     */
+    fun ensureReadyAndUpdated(
+        channel: String,
+        autoUpdate: Boolean,
+        onStatus: ((String) -> Unit)? = null,
+    ) {
+        if (initialized && updateCheckedThisProcess) return
+        synchronized(gateLock) {
+            if (!initialized) onStatus?.invoke("Preparing download engine…")
+            ensureReady()
+            if (updateCheckedThisProcess) return
+            if (autoUpdate && isStale()) {
+                onStatus?.invoke("Updating download engine…")
+                val result = update(channel, force = false)
+                if (result.isFailure) {
+                    Log.w(TAG, "engine update failed, continuing with bundled: ${result.exceptionOrNull()?.message}")
+                }
+            }
+            updateCheckedThisProcess = true
+        }
+    }
+
+    fun isStale(staleMs: Long = STALE_MS): Boolean =
+        System.currentTimeMillis() - lastUpdatedAt() >= staleMs
 
     /** The bundled CA file aria2c needs (it has no system certificate store). */
     fun caCertificate(): String? = File(
@@ -44,34 +93,59 @@ class Tools(private val context: Context) {
         "youtubedl-android/packages/python/usr/etc/tls/cert.pem",
     ).takeIf { it.isFile }?.absolutePath
 
-    fun version(): String? = runCatching { YoutubeDL.getInstance().version(context) }.getOrNull()
+    /** Engine version; only meaningful after [ensureReady] (null before/without init). */
+    fun version(): String? =
+        if (!initialized) prefs.getString("version", null)
+        else runCatching { YoutubeDL.getInstance().version(context) }.getOrNull() ?: prefs.getString("version", null)
 
-    /** Refreshes yt-dlp from the channel in [channel] ("stable" or "nightly"). Blocking: call off the main thread. */
+    /**
+     * Refreshes yt-dlp from [channel] ("stable" or "nightly"). Blocking: call off the main thread.
+     * Concurrent callers queue on the lock and each actually runs — success is never reported for work
+     * that did not happen. [force] = false skips the network only when the last update is still fresh,
+     * and says so by returning the current version after checking; [force] = true always updates.
+     * Waits for running downloads/inspects to finish first (write lock).
+     */
     fun update(channel: String = "stable", force: Boolean = false): Result<String?> {
         synchronized(updateLock) {
-            if (busy) return Result.success(null)
-            busy = true
-        }
-        return try {
             ensureReady()
-            val updateChannel = if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
-            YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
-            prefs.edit().putLong("updatedAt", System.currentTimeMillis()).putString("version", version()).apply()
-            Result.success(version())
-        } catch (error: Exception) {
-            Result.failure(error)
-        } finally {
-            busy = false
+            if (!force && !isStale()) {
+                lastUpdateError = null
+                return Result.success(version())
+            }
+            busy = true
+            return try {
+                val updateChannel =
+                    if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
+                executionLock.write {
+                    YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
+                }
+                prefs.edit()
+                    .putLong("updatedAt", System.currentTimeMillis())
+                    .putString("version", version())
+                    .apply()
+                lastUpdateError = null
+                updateCheckedThisProcess = true
+                Result.success(version())
+            } catch (error: Exception) {
+                lastUpdateError = ErrorMessages.detail(error.message).ifBlank { error.message }
+                Result.failure(error)
+            } finally {
+                busy = false
+            }
         }
     }
 
     fun lastUpdatedAt(): Long = prefs.getLong("updatedAt", 0L)
 
     /** Refreshes the program once it is older than [staleMs] (a day by default). */
-    fun updateIfStale(staleMs: Long = 24 * 60 * 60 * 1000L) {
-        if (System.currentTimeMillis() - lastUpdatedAt() < staleMs) return
-        update(force = true)
-    }
+    fun updateIfStale(channel: String = "stable", staleMs: Long = STALE_MS): Result<String?> =
+        if (System.currentTimeMillis() - lastUpdatedAt() < staleMs) Result.success(version())
+        else update(channel, force = true)
 
     fun fingerprint(): String = "${version().orEmpty()}|$ffmpegAvailable|$aria2cAvailable"
+
+    companion object {
+        private const val TAG = "MuviTools"
+        const val STALE_MS = 24 * 60 * 60 * 1000L
+    }
 }

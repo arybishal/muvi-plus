@@ -14,7 +14,6 @@ import com.muvi.core.model.DownloadJob
 import com.muvi.core.model.DownloadState
 import com.muvi.core.model.LibraryItem
 import com.muvi.core.model.MediaKind
-import com.muvi.core.model.MusicItem
 import com.muvi.core.model.SourceType
 import com.muvi.core.model.VideoItem
 import com.muvi.core.model.NetworkServer
@@ -39,13 +38,10 @@ class MediaRepository(context: Context) {
     private val db = MuviDb(appContext)
     private val scanner = MediaStoreScanner(appContext)
     private val videoScanLock = Mutex()
-    private val musicScanLock = Mutex()
     @Volatile private var lastVideoScanAt: Long? = null
-    @Volatile private var lastMusicScanAt: Long? = null
 
     suspend fun videos(): List<VideoItem> = db.videos()
     suspend fun video(id: String): VideoItem? = db.video(id)
-    suspend fun music(): List<MusicItem> = db.music()
     suspend fun library(): List<LibraryItem> = db.library()
     suspend fun saveVideoProgress(id: String, positionMs: Long, durationMs: Long) = db.saveVideoProgress(id, positionMs, durationMs)
 
@@ -194,15 +190,6 @@ class MediaRepository(context: Context) {
         return if (hasExt) "$newName.$ext" else newName
     }
 
-    suspend fun scanMusic(): List<MusicItem> = musicScanLock.withLock {
-        val now = SystemClock.elapsedRealtime()
-        val last = lastMusicScanAt
-        if (last != null && now - last in 0 until SCAN_TTL_MS) return@withLock db.music()
-        val items = scanner.scanMusic()
-        db.upsertMusic(items)
-        lastMusicScanAt = SystemClock.elapsedRealtime()
-        db.music()
-    }
 
     suspend fun downloads(): List<DownloadJob> = db.downloads()
     suspend fun getDownload(id: String): DownloadJob? = db.getDownload(id)
@@ -223,14 +210,6 @@ class MediaRepository(context: Context) {
 
     suspend fun deleteMedia(id: String) = db.deleteMedia(id)
 
-    suspend fun playlists(): List<com.muvi.core.model.MusicPlaylist> = db.playlists()
-    suspend fun createPlaylist(name: String): com.muvi.core.model.MusicPlaylist = db.createPlaylist(name)
-    suspend fun deletePlaylist(id: String) = db.deletePlaylist(id)
-    suspend fun addToPlaylist(playlistId: String, musicId: String) = db.addToPlaylist(playlistId, musicId)
-    suspend fun removeFromPlaylist(playlistId: String, musicId: String) = db.removeFromPlaylist(playlistId, musicId)
-    suspend fun renamePlaylist(id: String, name: String) = db.renamePlaylist(id, name)
-    suspend fun movePlaylistItem(playlistId: String, musicId: String, newIndex: Int) = db.movePlaylistItem(playlistId, musicId, newIndex)
-    suspend fun playlistMusic(playlistId: String): List<com.muvi.core.model.MusicItem> = db.playlistMusic(playlistId)
 
     // Saved network streams (http, rtsp, mms, and similar protocols)
     suspend fun addStream(title: String, url: String): String? = db.addStream(title, url)
@@ -255,8 +234,6 @@ class MediaRepository(context: Context) {
 
     fun requiredVideoPermission(): String =
         if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_VIDEO else android.Manifest.permission.READ_EXTERNAL_STORAGE
-    fun requiredAudioPermission(): String =
-        if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_AUDIO else android.Manifest.permission.READ_EXTERNAL_STORAGE
 
     private companion object {
         /** How long a completed scan stays fresh for the next screen entry. */

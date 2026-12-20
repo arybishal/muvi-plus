@@ -1,7 +1,6 @@
 package com.muvi.player.ui
 
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -10,7 +9,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -31,6 +29,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,42 +50,42 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.lastwave.app.LastWaveMusicHost
 import com.muvi.core.data.MediaRepository
-import com.muvi.core.model.FeatureFlags
-import com.muvi.designsystem.backdrop.MuviBackdropHost
+import com.muvi.core.datastore.MuviPreferences
 import com.muvi.designsystem.theme.LocalReducedEffects
 import com.muvi.designsystem.theme.MuviColors
-import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.feature.downloader.engine.MediaEngine
 import com.muvi.feature.downloader.ui.DownloadsScreen
+import com.muvi.feature.downloader.ui.EngineSettingsSheet
 import com.muvi.feature.library.LibraryScreen
 import com.muvi.feature.settings.SettingsScreen
 import com.muvi.feature.video.VideoPlayerScreen
 import com.muvi.feature.video.VideoScreen
+import kotlinx.coroutines.launch
 
 @Composable
 fun MuviRoot(
     repository: MediaRepository,
     downloads: MediaEngine,
-    reducedEffects: Boolean,
-    onSetReducedEffects: (Boolean) -> Unit,
-    resumePlayback: Boolean,
-    onSetResumePlayback: (Boolean) -> Unit,
-    wifiOnlyDownloads: Boolean,
-    onSetWifiOnlyDownloads: (Boolean) -> Unit,
-    featureFlags: FeatureFlags,
-    onSetFeatureFlags: (FeatureFlags) -> Unit,
+    preferences: MuviPreferences,
     sharedUrl: String?,
     onConsumeSharedUrl: () -> Unit,
+    openVideoUri: String? = null,
+    onConsumeOpenVideoUri: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route ?: MuviDestination.Downloads.route
-    // The Music tab is the LastWave app itself: it draws its own dock and mini
-    // player edge to edge, so MUVI shows no chrome there.
-    val isMusicSection = currentRoute == MuviDestination.Music.route
-    val showBottomBar = !currentRoute.startsWith("player/") && !isMusicSection
+    val showBottomBar = !currentRoute.startsWith("player/")
+    val scope = rememberCoroutineScope()
+
+    val reduced by preferences.reducedEffectsFlow.collectAsStateWithLifecycle(initialValue = false)
+    val resumePlayback by preferences.resumePlaybackFlow.collectAsStateWithLifecycle(initialValue = true)
+    val backgroundPlay by preferences.backgroundPlayFlow.collectAsStateWithLifecycle(initialValue = false)
+    val doubleTapSeek by preferences.doubleTapSeekSecondsFlow.collectAsStateWithLifecycle(initialValue = 10)
+    val subtitleSize by preferences.subtitleSizeFlow.collectAsStateWithLifecycle(initialValue = "medium")
+
+    var showEngineSettings by remember { mutableStateOf(false) }
 
     fun navigateTab(dest: MuviDestination) {
         navController.navigate(dest.route) {
@@ -93,103 +95,111 @@ fun MuviRoot(
         }
     }
 
-    // LastWave owns back inside its own screens; at its root it cannot pop, so
-    // this returns the user to MUVI instead of leaving the app.
-    BackHandler(enabled = isMusicSection) { navigateTab(MuviDestination.Downloads) }
-
     LaunchedEffect(sharedUrl) {
         if (sharedUrl != null) navigateTab(MuviDestination.Downloads)
     }
+    LaunchedEffect(openVideoUri) {
+        if (openVideoUri != null) {
+            navController.navigate("player/${Uri.encode(openVideoUri)}")
+            onConsumeOpenVideoUri()
+        }
+    }
 
-    MuviBackdropHost(modifier = Modifier.fillMaxSize()) { _ ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MuviColors.Canvas)
-        ) {
-            Scaffold(
-                containerColor = Color.Transparent,
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                bottomBar = {
-                    if (showBottomBar) {
-                        MuviDock(
-                            currentRoute = currentRoute,
-                            onSelect = { dest -> navigateTab(dest) }
-                        )
-                    }
-                }
-            ) { inner ->
-                val navModifier = when {
-                    isMusicSection -> Modifier
-                    showBottomBar -> Modifier.padding(inner).statusBarsPadding()
-                    else -> Modifier.padding(inner)
-                }
-                val animMs = if (reducedEffects) 0 else 150
-                NavHost(
-                    navController = navController,
-                    startDestination = MuviDestination.Downloads.route,
-                    modifier = navModifier,
-                    enterTransition = { fadeIn(animationSpec = tween(animMs)) },
-                    exitTransition = { fadeOut(animationSpec = tween(animMs)) },
-                ) {
-                    composable(MuviDestination.Downloads.route) {
-                        DownloadsScreen(
-                            engine = downloads,
-                            sharedUrl = sharedUrl,
-                            onConsumeSharedUrl = onConsumeSharedUrl
-                        )
-                    }
-                    composable(MuviDestination.Video.route) {
-                        VideoScreen(
-                            repository = repository,
-                            onPlay = { id -> navController.navigate("player/${Uri.encode(id)}") }
-                        )
-                    }
-                    composable(MuviDestination.Music.route) {
-                        LastWaveMusicHost(
-                            onExit = { navigateTab(MuviDestination.Downloads) }
-                        )
-                    }
-                    composable(MuviDestination.Library.route) {
-                        LibraryScreen(
-                            repository = repository,
-                            onPlayVideo = { id -> navController.navigate("player/${Uri.encode(id)}") },
-                            onPlayAudioUri = { _, _ -> navigateTab(MuviDestination.Music) }
-                        )
-                    }
-                    composable(MuviDestination.Settings.route) {
-                        SettingsScreen(
-                            reducedEffects = reducedEffects,
-                            onSetReducedEffects = onSetReducedEffects,
-                            resumePlayback = resumePlayback,
-                            onSetResumePlayback = onSetResumePlayback,
-                            wifiOnlyDownloads = wifiOnlyDownloads,
-                            onSetWifiOnlyDownloads = onSetWifiOnlyDownloads,
-                            featureFlags = featureFlags,
-                            onSetFeatureFlags = onSetFeatureFlags,
-                            currentVersion = com.muvi.player.BuildConfig.VERSION_NAME,
-                            updateRepo = "arybishal/muvi-plus"
-                        )
-                    }
-                    composable("player/{videoId}", arguments = listOf(navArgument("videoId") { type = NavType.StringType })) { entry ->
-                        val videoId = Uri.decode(entry.arguments?.getString("videoId").orEmpty())
-                        VideoPlayerScreen(
-                            repository = repository,
-                            videoId = videoId,
-                            resumePlayback = resumePlayback,
-                            onBack = { navController.popBackStack() }
-                        )
-                    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MuviColors.Canvas)
+    ) {
+        Scaffold(
+            containerColor = Color.Transparent,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (showBottomBar) {
+                    MuviDock(
+                        currentRoute = currentRoute,
+                        onSelect = { dest -> navigateTab(dest) }
+                    )
                 }
             }
+        ) { inner ->
+            val animMs = if (reduced) 0 else 150
+            NavHost(
+                navController = navController,
+                startDestination = MuviDestination.Downloads.route,
+                modifier = if (showBottomBar) Modifier.padding(inner).statusBarsPadding()
+                           else Modifier.padding(inner),
+                enterTransition = { fadeIn(animationSpec = tween(animMs)) },
+                exitTransition = { fadeOut(animationSpec = tween(animMs)) },
+            ) {
+                composable(MuviDestination.Downloads.route) {
+                    DownloadsScreen(
+                        engine = downloads,
+                        sharedUrl = sharedUrl,
+                        onConsumeSharedUrl = onConsumeSharedUrl
+                    )
+                }
+                composable(MuviDestination.Videos.route) {
+                    VideoScreen(
+                        repository = repository,
+                        onPlay = { id -> navController.navigate("player/${Uri.encode(id)}") }
+                    )
+                }
+                composable(MuviDestination.Library.route) {
+                    LibraryScreen(
+                        repository = repository,
+                        onPlayVideo = { id -> navController.navigate("player/${Uri.encode(id)}") }
+                    )
+                }
+                composable(MuviDestination.Settings.route) {
+                    SettingsScreen(
+                        reducedEffects = reduced,
+                        onSetReducedEffects = { enabled ->
+                            scope.launch { preferences.setReducedEffects(enabled) }
+                        },
+                        resumePlayback = resumePlayback,
+                        onSetResumePlayback = { enabled ->
+                            scope.launch { preferences.setResumePlayback(enabled) }
+                        },
+                        currentVersion = com.muvi.player.BuildConfig.VERSION_NAME,
+                        updateRepo = "arybishal/muvi-plus",
+                        preferences = preferences,
+                        onOpenDownloadSettings = { showEngineSettings = true },
+                        onRescanLibrary = {
+                            scope.launch { repository.scanVideos(force = true) }
+                        },
+                        onClearDownloadHistory = {
+                            scope.launch { downloads.clearHistory() }
+                        }
+                    )
+                }
+                composable(
+                    "player/{videoId}",
+                    arguments = listOf(navArgument("videoId") { type = NavType.StringType })
+                ) { entry ->
+                    val videoId = Uri.decode(entry.arguments?.getString("videoId").orEmpty())
+                    VideoPlayerScreen(
+                        repository = repository,
+                        videoId = videoId,
+                        resumePlayback = resumePlayback,
+                        backgroundPlay = backgroundPlay,
+                        doubleTapSeekSeconds = doubleTapSeek,
+                        subtitleSize = subtitleSize,
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+        }
+
+        if (showEngineSettings) {
+            EngineSettingsSheet(
+                engine = downloads,
+                onDismiss = { showEngineSettings = false }
+            )
         }
     }
 }
 
-/**
- * LastWave's floating dock: one rounded surface over the content, the current
- * tab as a filled pill that carries its label, the rest as quiet icons.
- */
+/** Floating pill dock from the approved prototype: selected tab is an orange pill with label. */
 @Composable
 private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) {
     val reduced = LocalReducedEffects.current
@@ -201,7 +211,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
     ) {
         Surface(
             shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.94f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.96f),
             shadowElevation = if (reduced) 0.dp else 12.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
@@ -215,21 +225,19 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
             ) {
                 MuviDestination.entries.forEach { dest ->
                     val selected = currentRoute == dest.route
-                    // The Downloads tab shows its icon only, with no text label.
-                    val iconOnly = dest == MuviDestination.Downloads
                     val tint by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                         animationSpec = tween(if (reduced) 0 else 180),
                         label = "navTint"
                     )
                     Row(
                         modifier = Modifier
-                            .weight(if (selected && !iconOnly) 1.7f else 1f)
+                            .weight(if (selected) 1.7f else 1f)
                             .height(48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                if (selected) MaterialTheme.colorScheme.primaryContainer
+                                if (selected) MaterialTheme.colorScheme.primary
                                 else Color.Transparent
                             )
                             .clickable { onSelect(dest) }
@@ -243,7 +251,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                             tint = tint,
                             modifier = Modifier.size(22.dp)
                         )
-                        if (selected && !iconOnly) {
+                        if (selected) {
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = dest.label,

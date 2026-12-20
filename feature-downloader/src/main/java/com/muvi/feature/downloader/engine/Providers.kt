@@ -4,13 +4,31 @@ import java.net.URI
 
 /** URL knowledge: validation, provider names and platform output folders. */
 object Providers {
-    private val http = Regex("^https?://", RegexOption.IGNORE_CASE)
+    private val urlInText = Regex("""https?://[^\s<>"'`]+""", RegexOption.IGNORE_CASE)
 
-    /** The normalised http(s) link; throws [IllegalArgumentException] with the message the app shows. */
+    /**
+     * First http(s) URL inside any shared/pasted text (caption-first shares, "check this: <url> !!"),
+     * or null. Trailing sentence punctuation and unbalanced closing brackets are trimmed.
+     * Coordinator note: MainActivity (onCreate + onNewIntent) should pass the raw shared text to
+     * DownloadsScreen/engine as-is — validateUrl/extractUrl here do the extraction.
+     */
+    fun extractUrl(text: String?): String? {
+        val match = urlInText.find(text.orEmpty()) ?: return null
+        var url = match.value
+        while (url.isNotEmpty() && url.last() in ".,;:!?") url = url.dropLast(1)
+        while (url.endsWith(")") && url.count { it == ')' } > url.count { it == '(' }) url = url.dropLast(1)
+        while (url.endsWith("]") && url.count { it == ']' } > url.count { it == '[' }) url = url.dropLast(1)
+        while (url.endsWith("}") && url.count { it == '}' } > url.count { it == '{' }) url = url.dropLast(1)
+        return url.takeIf { it.length in 8..4096 }
+    }
+
+    /** The normalised http(s) link extracted from [value]; throws [IllegalArgumentException] with the message the app shows. */
     fun validateUrl(value: String): String {
-        val text = value.trim()
-        require(text.length in 8..4096 && http.containsMatchIn(text)) { "Paste a complete HTTP or HTTPS link." }
-        return text
+        val url = extractUrl(value)
+        require(url != null && host(url).let { it.contains('.') || it == "localhost" }) {
+            "Paste a complete HTTP or HTTPS link."
+        }
+        return url
     }
 
     /** Lower-case host without a leading "www." or "m."; empty when the text is not a URL. */
@@ -59,6 +77,18 @@ object Providers {
     )
 
     fun isYouTubeHost(url: String): Boolean = host(url) in setOf("youtube.com", "youtu.be", "music.youtube.com")
+
+    /** Counts well-formed Netscape cookie lines (7 tab-separated fields, numeric expiry). */
+    fun countValidCookies(text: String): Int =
+        text.lineSequence().count { raw ->
+            val line = raw.trim()
+            if (line.isEmpty()) return@count false
+            val body = line.removePrefix("#HttpOnly_")
+            if (body.startsWith("#")) return@count false
+            val fields = body.split("\t")
+            fields.size >= 7 && fields[0].contains('.') && fields[4].toLongOrNull() != null &&
+                fields[5].isNotBlank()
+        }
 
     /** Links that are always collections; the engine still trusts the extractor's own _type for everything else. */
     fun isCollectionUrl(url: String): Boolean {

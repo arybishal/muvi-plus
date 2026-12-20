@@ -66,6 +66,8 @@ data class MediaInfo(
     val chapters: Int,
     val playlistUrl: String? = null,
     val gallery: GalleryPost? = null,
+    /** Cached inspect info-json on disk; the download reuses it via --load-info-json when still fresh. */
+    val infoJsonPath: String? = null,
 )
 
 /** Structured intent. Only [ArgsPolicy] turns this into validated yt-dlp arguments. */
@@ -95,9 +97,11 @@ data class SubtitleOptions(val enabled: Boolean = false, val languages: String =
 
 data class DownloadOptions(
     val subtitles: SubtitleOptions = SubtitleOptions(),
-    val embedThumbnail: Boolean = true,
-    val embedMetadata: Boolean = true,
-    val embedChapters: Boolean = true,
+    // Embeds default OFF: they need ffmpeg post-processing, which is the most fragile step
+    // (incl. 16 KB-page devices where the bundled ffmpeg may not load at all).
+    val embedThumbnail: Boolean = false,
+    val embedMetadata: Boolean = false,
+    val embedChapters: Boolean = false,
     /** off | mark | remove */
     val sponsorBlock: String = "off",
     val writeThumbnail: Boolean = false,
@@ -189,13 +193,28 @@ data class PlaylistDiscovery(
 
 data class ToolStatus(val name: String, val state: String, val version: String?, val message: String? = null)
 
+/**
+ * Visible engine state for UI/diagnostics. [phase] is one of
+ * checking | updating | ready | error. [lastError] is the most recent scrubbed
+ * failure detail (inspect or download), kept so users can copy it for support.
+ */
+data class EngineState(
+    val phase: String = "checking",
+    val version: String? = null,
+    val lastUpdatedAt: Long = 0L,
+    val updateError: String? = null,
+    val ffmpegAvailable: Boolean? = null,
+    val aria2cAvailable: Boolean? = null,
+    val lastError: String? = null,
+)
+
 data class EngineSettings(
     /** platform | flat — a folder per site, or everything in the root. */
     val organization: String = "platform",
     /** Parallel downloads 1–4. */
-    val concurrency: Int = 3,
+    val concurrency: Int = 2,
     /** Concurrent fragments per download 1–16. */
-    val fragments: Int = 8,
+    val fragments: Int = 4,
     val defaultPreset: DownloadPreset = DownloadPreset.BEST,
     val options: DownloadOptions = DownloadOptions(),
     /** stable | nightly */
@@ -203,7 +222,7 @@ data class EngineSettings(
     val autoUpdate: Boolean = true,
     val wifiOnly: Boolean = false,
     /** aria2c multi-connection transfers for direct https streams. */
-    val turbo: Boolean = true,
+    val turbo: Boolean = false,
 )
 
 sealed interface InspectResult {

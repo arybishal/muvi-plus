@@ -51,9 +51,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import com.muvi.designsystem.theme.MuviColors
-import com.muvi.designsystem.theme.MuviRadius
-import com.muvi.designsystem.theme.MuviSpacing
 import com.muvi.feature.downloader.engine.ArgsPolicy
 import com.muvi.feature.downloader.engine.AudioOption
 import com.muvi.feature.downloader.engine.DownloadOptions
@@ -87,11 +84,11 @@ fun PreviewSheet(
     onDismiss: () -> Unit,
     onQueued: () -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MuviColors.Canvas) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         when (state) {
             PreviewState.None -> Unit
-            PreviewState.Inspecting -> Loading("Reading the link…")
-            is PreviewState.Failed -> Failure(state.message)
+            is PreviewState.Inspecting -> Loading(state.phase)
+            is PreviewState.Failed -> Failure(state.message, state.detail)
             is PreviewState.Ready -> when (val result = state.result) {
                 is InspectResult.Media -> {
                     val media = result.media
@@ -109,32 +106,64 @@ private fun Loading(text: String) {
         modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator(color = MuviColors.Accent)
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(12.dp))
-        Text(text, style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextSecondary)
+        Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun Failure(message: String) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = MuviSpacing.md, vertical = 32.dp)) {
-        Text("Couldn't read this link", style = MaterialTheme.typography.titleMedium, color = MuviColors.TextPrimary)
+private fun Failure(message: String, detail: String? = null) {
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 32.dp)) {
+        Text("Couldn't read this link", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(6.dp))
-        Text(message, style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextSecondary)
+        Text(message, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (!detail.isNullOrBlank()) {
+            Spacer(Modifier.height(10.dp))
+            androidx.compose.foundation.text.selection.SelectionContainer {
+                Text(
+                    detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 160.dp)
+                        .verticalScroll(rememberScrollState()),
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.material3.OutlinedButton(
+                onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(detail)) },
+            ) { Text("Copy error details") }
+        }
     }
 }
 
 @Composable
 private fun MediaReview(engine: MediaEngine, settings: EngineSettings, media: MediaInfo, onQueued: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var audioMode by remember { mutableStateOf(media.video.isEmpty()) }
-    var quality by remember { mutableStateOf<Quality>(Quality.Preset(if (media.video.isEmpty()) DownloadPreset.MP3 else DownloadPreset.BEST)) }
+    var audioMode by remember { mutableStateOf(media.video.isEmpty() || settings.defaultPreset.audio) }
+    var quality by remember {
+        mutableStateOf<Quality>(
+            Quality.Preset(
+                when {
+                    media.video.isEmpty() -> DownloadPreset.MP3
+                    settings.defaultPreset.audio && media.audio.isEmpty() -> DownloadPreset.BEST
+                    else -> settings.defaultPreset
+                },
+            ),
+        )
+    }
     var options by remember { mutableStateOf(settings.options) }
+    // Extras edits persist as defaults for the next download.
+    fun updateOptions(next: DownloadOptions) {
+        options = next
+        engine.updateOptionsDefaults(next)
+    }
     var subtitlesOpen by remember { mutableStateOf(options.subtitles.enabled) }
 
     fun request(): FormatRequest = when (val chosen = quality) {
         is Quality.Preset -> ArgsPolicy.preset(chosen.preset)
-        is Quality.Video -> FormatRequest.Video(formatId = chosen.option.formatId, container = chosen.option.ext.takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4")
+        is Quality.Video -> FormatRequest.Video(maxHeight = chosen.option.height, formatId = chosen.option.formatId, container = chosen.option.ext.takeIf { it in setOf("mp4", "mkv", "webm") } ?: "mp4")
         is Quality.Audio -> {
             val audio = media.audio.firstOrNull { it.formatId == chosen.option.formatId }
             FormatRequest.Audio(
@@ -149,8 +178,8 @@ private fun MediaReview(engine: MediaEngine, settings: EngineSettings, media: Me
             .fillMaxWidth()
             .heightIn(max = 640.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = MuviSpacing.md)
-            .padding(bottom = MuviSpacing.xl),
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
     ) {
         MediaHeader(media)
         Spacer(Modifier.height(12.dp))
@@ -203,31 +232,31 @@ private fun MediaReview(engine: MediaEngine, settings: EngineSettings, media: Me
         }
 
         Spacer(Modifier.height(14.dp))
-        Text("Extras", style = MaterialTheme.typography.titleSmall, color = MuviColors.TextPrimary)
-        ToggleRow("Embed cover art", options.embedThumbnail) { options = options.copy(embedThumbnail = it) }
-        ToggleRow("Embed metadata", options.embedMetadata) { options = options.copy(embedMetadata = it) }
-        ToggleRow("Embed chapters", options.embedChapters) { options = options.copy(embedChapters = it) }
+        Text("Extras", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+        ToggleRow("Embed cover art", options.embedThumbnail) { updateOptions(options.copy(embedThumbnail = it)) }
+        ToggleRow("Embed metadata", options.embedMetadata) { updateOptions(options.copy(embedMetadata = it)) }
+        ToggleRow("Embed chapters", options.embedChapters) { updateOptions(options.copy(embedChapters = it)) }
         ToggleRow("Subtitles", subtitlesOpen) {
             subtitlesOpen = it
-            options = options.copy(subtitles = options.subtitles.copy(enabled = it))
+            updateOptions(options.copy(subtitles = options.subtitles.copy(enabled = it)))
         }
         if (subtitlesOpen) {
             OutlinedTextField(
                 value = options.subtitles.languages,
-                onValueChange = { value -> options = options.copy(subtitles = options.subtitles.copy(languages = value)) },
+                onValueChange = { value -> updateOptions(options.copy(subtitles = options.subtitles.copy(languages = value))) },
                 label = { Text("Subtitle languages") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             ToggleRow("Include auto-generated", options.subtitles.auto) {
-                options = options.copy(subtitles = SubtitleOptions(true, options.subtitles.languages, it, options.subtitles.embed))
+                updateOptions(options.copy(subtitles = SubtitleOptions(true, options.subtitles.languages, it, options.subtitles.embed)))
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text("Sponsor segments", style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextSecondary)
+        Text("Sponsor segments", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
             listOf("off" to "Off", "mark" to "Mark", "remove" to "Remove").forEach { (value, label) ->
-                FilterChip(selected = options.sponsorBlock == value, onClick = { options = options.copy(sponsorBlock = value) }, label = { Text(label) })
+                FilterChip(selected = options.sponsorBlock == value, onClick = { updateOptions(options.copy(sponsorBlock = value)) }, label = { Text(label) })
             }
         }
 
@@ -235,7 +264,7 @@ private fun MediaReview(engine: MediaEngine, settings: EngineSettings, media: Me
         Button(
             onClick = {
                 scope.launch {
-                    withContext(Dispatchers.IO) { runCatching { engine.enqueue(media, request(), options) } }
+                    withContext(Dispatchers.IO) { engine.updateOptionsDefaults(options); runCatching { engine.enqueue(media, request(), options) } }
                     onQueued()
                 }
             },
@@ -255,11 +284,11 @@ private fun MediaHeader(media: MediaInfo) {
             model = media.thumbnail,
             contentDescription = null,
             contentScale = ContentScale.Crop,
-            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(MuviRadius.sm)).background(MuviColors.SurfaceElevated),
+            modifier = Modifier.size(76.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(media.title, style = MaterialTheme.typography.titleMedium, color = MuviColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(media.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(
                 listOfNotNull(
                     media.provider,
@@ -271,7 +300,7 @@ private fun MediaHeader(media: MediaInfo) {
                     if (media.isLive) "Live" else null,
                 ).joinToString(" · "),
                 style = MaterialTheme.typography.bodySmall,
-                color = MuviColors.TextSecondary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -282,17 +311,17 @@ private fun MediaHeader(media: MediaInfo) {
 @Composable
 private fun QualityRow(title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
     Surface(
-        color = if (selected) MuviColors.AccentContainer else MuviColors.Surface,
-        shape = RoundedCornerShape(MuviRadius.sm),
-        border = BorderStroke(1.dp, if (selected) MuviColors.Accent else MuviColors.Border),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clickable(onClick = onClick),
     ) {
         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextPrimary)
-                subtitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MuviColors.TextSecondary) }
+                Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                subtitle?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             }
-            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = MuviColors.Accent, modifier = Modifier.size(18.dp))
+            if (selected) Icon(Icons.Filled.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -300,7 +329,7 @@ private fun QualityRow(title: String, subtitle: String?, selected: Boolean, onCl
 @Composable
 private fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextPrimary, modifier = Modifier.weight(1f))
+        Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)
     }
 }
@@ -318,15 +347,15 @@ private fun GalleryReview(engine: MediaEngine, media: MediaInfo, onQueued: () ->
             .fillMaxWidth()
             .heightIn(max = 640.dp)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = MuviSpacing.md)
-            .padding(bottom = MuviSpacing.xl),
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
     ) {
         MediaHeader(media)
         Spacer(Modifier.height(8.dp))
         Text(
             PhotoPosts.label(PhotoPosts.request(post.count, chosen)) + " of ${post.count}. Tap a photo to leave it out.",
             style = MaterialTheme.typography.bodySmall,
-            color = MuviColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -335,8 +364,8 @@ private fun GalleryReview(engine: MediaEngine, media: MediaInfo, onQueued: () ->
                 Box(
                     modifier = Modifier
                         .size(86.dp)
-                        .clip(RoundedCornerShape(MuviRadius.sm))
-                        .background(MuviColors.SurfaceElevated)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .clickable { leftOut = if (isChosen) leftOut + item.position else leftOut - item.position },
                 ) {
                     AsyncImage(
@@ -348,7 +377,7 @@ private fun GalleryReview(engine: MediaEngine, media: MediaInfo, onQueued: () ->
                     if (isChosen) {
                         Box(
                             modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp)
-                                .clip(RoundedCornerShape(10.dp)).background(MuviColors.Accent),
+                                .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
@@ -421,18 +450,18 @@ private fun CollectionReview(engine: MediaEngine, settings: EngineSettings, coll
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = 640.dp)
-            .padding(horizontal = MuviSpacing.md)
-            .padding(bottom = MuviSpacing.xl),
+            .padding(horizontal = 20.dp)
+            .padding(bottom = 32.dp),
     ) {
-        Text(title ?: "Collection", style = MaterialTheme.typography.titleMedium, color = MuviColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(title ?: "Collection", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             "${entries.size} items · choose what to keep",
             style = MaterialTheme.typography.bodySmall,
-            color = MuviColors.TextSecondary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("Quality for all", style = MaterialTheme.typography.bodySmall, color = MuviColors.TextSecondary)
+            Text("Quality for all", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             DownloadPreset.entries.forEach { option ->
@@ -442,12 +471,12 @@ private fun CollectionReview(engine: MediaEngine, settings: EngineSettings, coll
 
         if (loading) {
             Row(modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp), horizontalArrangement = Arrangement.Center) {
-                CircularProgressIndicator(color = MuviColors.Accent, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+                CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Loading items…", style = MaterialTheme.typography.bodySmall, color = MuviColors.TextSecondary)
+                Text("Loading items…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MuviColors.Danger, modifier = Modifier.padding(vertical = 6.dp)) }
+        error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
 
         Column(modifier = Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
             entries.forEach { entry ->
@@ -463,21 +492,21 @@ private fun CollectionReview(engine: MediaEngine, settings: EngineSettings, coll
                         model = entry.thumbnail,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(MuviColors.SurfaceElevated),
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh),
                     )
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f).padding(vertical = 6.dp)) {
                         Text(
                             entry.title ?: "Untitled",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (enabled) MuviColors.TextPrimary else MuviColors.TextMuted,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             entry.unavailable ?: listOfNotNull(entry.uploader, entry.duration?.let { "${it.toInt() / 60}:${(it.toInt() % 60).toString().padStart(2, '0')}" }).joinToString(" · "),
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (enabled) MuviColors.TextSecondary else MuviColors.Danger,
+                            color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             maxLines = 1,
                         )
                     }
@@ -489,7 +518,7 @@ private fun CollectionReview(engine: MediaEngine, settings: EngineSettings, coll
             Text(
                 "Load more",
                 style = MaterialTheme.typography.labelLarge,
-                color = MuviColors.Accent,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(vertical = 10.dp).clickable { limit += 100 },
             )
         }

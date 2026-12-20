@@ -1,4 +1,4 @@
-﻿*.iml
+*.iml
 .gradle
 /local.properties
 /.idea
@@ -18,5 +18,6 @@ local.properties
 # Signing (keep local, never commit)
 keystore/
 keystore.properties
-lastwave-usb/.cxx/
-lastwave-usb/build/
+
+# Build outputs everywhere (never commit)
+**/build/

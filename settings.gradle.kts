@@ -20,18 +20,14 @@ dependencyResolutionManagement {
         maven("https://jitpack.io")
     }
 }
-rootProject.name = "MUVI"
+rootProject.name = "MUVI-Plus"
 include(":app")
 include(":core:common")
 include(":core:model")
 include(":core:database")
 include(":core:datastore")
-include(":core:network")
-include(":core:media")
 include(":core:storage")
 include(":core:permissions")
-include(":core:notifications")
-include(":core:testing")
 include(":design-system:theme")
 include(":design-system:backdrop")
 include(":design-system:components")
@@ -40,5 +36,3 @@ include(":feature-video")
 include(":feature-library")
 include(":feature-settings")
 include(":core:data")
-include(":lastwave")
-include(":lastwave-usb")

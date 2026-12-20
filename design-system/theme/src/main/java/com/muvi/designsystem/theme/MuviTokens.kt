@@ -1,4 +1,4 @@
-﻿package com.muvi.designsystem.theme
+package com.muvi.designsystem.theme
 
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -7,14 +7,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/**
- * MUVI colour tokens, resolved from the active theme.
- *
- * The app now wears the same clothes as its Music section: LastWave's theme
- * (system light/dark, artwork colours, AMOLED) supplies the scheme, and these
- * names map onto it. Every screen keeps using the old token names, so the whole
- * app follows one palette instead of MUVI's fixed lavender one.
- */
+/** MUVI colour tokens, resolved from the active MUVI theme. */
 object MuviColors {
     val Canvas: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
     val CanvasRaised: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerLowest
@@ -34,16 +27,16 @@ object MuviColors {
     val TextMuted: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
 
     val Accent: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
-    val AccentPink: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
-    val AccentCoral: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
-    val AccentOrange: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondary
+    val AccentPink: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AccentCoral: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+    val AccentOrange: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
     val AccentPressed: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
     val AccentContainer: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primaryContainer
     val AccentDim: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
 
-    val Success: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiary
+    val Success: Color @Composable @ReadOnlyComposable get() = Color(0xFF2E9E4F)
     val SuccessContainer: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.tertiaryContainer
-    val Warning: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondary
+    val Warning: Color @Composable @ReadOnlyComposable get() = Color(0xFFE8A13A)
     val Danger: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.error
     val Scrim: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.scrim.copy(alpha = 0.5f)
 

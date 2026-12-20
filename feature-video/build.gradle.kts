@@ -6,7 +6,8 @@ dependencies { implementation(project(":core:common")); implementation(project("
     implementation(libs.androidx.activity.compose)
     implementation(libs.libvlc)
     // Network shares: FTP/FTPS, SFTP and SMB browsing.
-    implementation(libs.commons.net); implementation(libs.jsch); implementation(libs.jcifs.ng) }
+    implementation(libs.commons.net); implementation(libs.jsch); implementation(libs.jcifs.ng)
+    testImplementation(libs.junit) }
 
 kotlin {
     compilerOptions {

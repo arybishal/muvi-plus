@@ -74,16 +74,13 @@ import com.muvi.designsystem.components.rememberDerivedBackground
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.designsystem.theme.MuviSpacing
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Follows the active theme (the Music section's palette) instead of a fixed
-// lavender wash.
+// Follows the active MUVI theme.
 private val LibraryShellTop: Color
     @Composable get() = MaterialTheme.colorScheme.surfaceContainerLow
 private val LibraryShellBottom: Color
@@ -91,12 +88,8 @@ private val LibraryShellBottom: Color
 
 private enum class LibraryFilter(val label: String) {
     ALL("All"),
-    DOWNLOADS("Downloads"),
     VIDEOS("Videos"),
-    MUSIC("Music"),
-    AUDIO("Audio"),
-    DOCUMENTS("Documents"),
-    OTHER("Other")
+    DOWNLOADS("Downloads")
 }
 
 private enum class LibrarySort(val label: String) {
@@ -106,14 +99,13 @@ private enum class LibrarySort(val label: String) {
 }
 
 /**
- * The Library tab in the reference style. Same filters, search, sort, storage card and item
- * actions as before. Only the look changed: lavender shell, white cards, pill tabs, date groups.
+ * The Library tab: storage overview, All/Videos/Downloads filters, search, sort,
+ * date groups. Downloaded audio stays visible under All/Downloads and opens externally.
  */
 @Composable
 fun LibraryScreen(
     repository: MediaRepository,
     onPlayVideo: (String) -> Unit,
-    onPlayAudioUri: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -126,39 +118,27 @@ fun LibraryScreen(
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
 
     val videoPerm = repository.requiredVideoPermission()
-    val audioPerm = repository.requiredAudioPermission()
     var hasVideo by remember { mutableStateOf(context.hasPermission(videoPerm)) }
-    var hasAudio by remember { mutableStateOf(context.hasPermission(audioPerm)) }
 
     fun refresh() = scope.launch {
         items = repository.library()
-        coroutineScope {
-            val videoScan = if (hasVideo) async { repository.scanVideos() } else null
-            val audioScan = if (hasAudio) async { repository.scanMusic() } else null
-            videoScan?.await()
-            audioScan?.await()
-        }
+        if (hasVideo) repository.scanVideos()
         items = repository.library()
     }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
         hasVideo = result[videoPerm] == true || context.hasPermission(videoPerm)
-        hasAudio = result[audioPerm] == true || context.hasPermission(audioPerm)
         refresh()
     }
 
-    LaunchedEffect(hasVideo, hasAudio) { refresh() }
+    LaunchedEffect(hasVideo) { refresh() }
 
     val shown by rememberDerivedBackground(emptyList<LibraryItem>(), items, filter, sort, query) {
         val base = items.filter {
             when (filter) {
-                LibraryFilter.ALL -> true
-                LibraryFilter.DOWNLOADS -> it.source == SourceType.DOWNLOAD
+                LibraryFilter.ALL -> it.kind != MediaKind.MUSIC
                 LibraryFilter.VIDEOS -> it.kind == MediaKind.VIDEO
-                LibraryFilter.MUSIC -> it.kind == MediaKind.MUSIC
-                LibraryFilter.AUDIO -> it.kind == MediaKind.AUDIO
-                LibraryFilter.DOCUMENTS -> it.kind == MediaKind.DOCUMENT
-                LibraryFilter.OTHER -> it.kind == MediaKind.OTHER
+                LibraryFilter.DOWNLOADS -> it.source == SourceType.DOWNLOAD && it.kind != MediaKind.MUSIC
             }
         }
         val searched = if (query.isBlank()) base else base.filter {
@@ -185,7 +165,15 @@ fun LibraryScreen(
     fun play(item: LibraryItem) {
         when (item.kind) {
             MediaKind.VIDEO -> onPlayVideo(item.id)
-            MediaKind.MUSIC, MediaKind.AUDIO -> onPlayAudioUri(item.uri, item.title)
+            // Downloaded audio has no in-app player anymore: hand it to the
+            // user's chosen audio app instead of a dead end.
+            MediaKind.AUDIO -> runCatching {
+                context.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(Uri.parse(item.uri), "audio/*")
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                )
+            }.onFailure { selected = item }
             else -> selected = item
         }
     }
@@ -199,8 +187,7 @@ fun LibraryScreen(
                 TextButton(onClick = {
                     when (item.kind) {
                         MediaKind.VIDEO -> onPlayVideo(item.id)
-                        MediaKind.MUSIC, MediaKind.AUDIO -> onPlayAudioUri(item.uri, item.title)
-                        else -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(item.uri))) }
+                        else -> play(item)
                     }
                     selected = null
                 }) { Text("Open") }
@@ -269,10 +256,10 @@ fun LibraryScreen(
             }
 
             item {
-                val primaryTabs = listOf(LibraryFilter.ALL, LibraryFilter.VIDEOS, LibraryFilter.MUSIC, LibraryFilter.DOWNLOADS)
+                val primaryTabs = listOf(LibraryFilter.ALL, LibraryFilter.VIDEOS, LibraryFilter.DOWNLOADS)
                 val primaryIndex = primaryTabs.indexOf(filter).takeIf { it >= 0 } ?: 0
                 MuviSegmentedTabs(
-                    tabs = listOf("All", "Videos", "MP3", "Saved"),
+                    tabs = listOf("All", "Videos", "Downloads"),
                     selectedIndex = primaryIndex,
                     onSelect = { idx -> filter = primaryTabs[idx] }
                 )
@@ -280,14 +267,14 @@ fun LibraryScreen(
 
             item { StorageCard(storage = storage) }
 
-            if (!hasVideo || !hasAudio) {
+            if (!hasVideo) {
                 item {
                     MuviPermissionBanner(
                         icon = Icons.Outlined.Folder,
                         title = "Scan device media",
-                        message = "Grant video and audio permissions to populate your full library.",
+                        message = "Grant video permission to show videos from this device.",
                         buttonLabel = "Grant media access",
-                        onGrantClick = { launcher.launch(arrayOf(videoPerm, audioPerm)) }
+                        onGrantClick = { launcher.launch(arrayOf(videoPerm)) }
                     )
                 }
             }

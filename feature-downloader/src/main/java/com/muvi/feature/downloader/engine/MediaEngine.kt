@@ -1,7 +1,13 @@
 package com.muvi.feature.downloader.engine
 
+import android.content.ContentValues
 import android.content.Context
+import android.media.MediaScannerConnection
+import android.net.Uri
+import android.os.Build
 import android.os.Environment
+import android.provider.MediaStore
+import android.util.Log
 import android.webkit.MimeTypeMap
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.model.MediaKind as LibraryMediaKind
@@ -15,7 +21,6 @@ import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** Engine-private job state: the public [Job] plus the intent needed to (re)run it. */
 internal data class Record(
@@ -23,6 +28,8 @@ internal data class Record(
     val format: FormatRequest,
     val options: DownloadOptions,
     val template: String? = null,
+    /** Cached inspect info-json path for --load-info-json reuse; null for un-inspected links. */
+    val infoJsonPath: String? = null,
 ) {
     val id: String get() = job.id
 }
@@ -64,6 +71,10 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     private val _hasCookies = MutableStateFlow(false)
     val hasCookies: StateFlow<Boolean> = _hasCookies.asStateFlow()
 
+    private val _engineState = MutableStateFlow(EngineState())
+    /** Visible engine state: phase, version, last update, update failure, ffmpeg/aria2c, last error. */
+    val engineState: StateFlow<EngineState> = _engineState.asStateFlow()
+
     /** Absolute downloads root. Files live here and are registered in the library database. */
     val output: File = (context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(context.filesDir, "Download")).apply { mkdirs() }
 
@@ -75,17 +86,11 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     internal val photoCache = java.util.concurrent.ConcurrentHashMap<String, GalleryRead.Post>()
     private val runner = DownloadRunner(this)
 
-    private val youtubeCapUntil: AtomicBoolean = AtomicBoolean(false)
-
     init {
         records = loadQueue()
         publish()
         _hasCookies.value = cookiesFile.isFile
-        _tools.value = listOf(
-            ToolStatus("yt-dlp", "ready", engineTools.version()),
-            ToolStatus("ffmpeg", "ready", null),
-            ToolStatus("photo engine", "ready", null),
-        )
+        publishTools(phase = "checking")
         // A restart cannot keep a process alive: interrupted transfers come back paused and resume manually.
         records = records.map { record ->
             if (record.job.status.active) record.copy(job = record.job.copy(status = JobStatus.PAUSED, phase = "Interrupted · tap resume", speed = null, eta = null))
@@ -94,9 +99,69 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         save()
         publish()
         scope.scheduleWithFixedDelay({ runCatching { tick() } }, 2, 2, TimeUnit.SECONDS)
-        pool.execute { runCatching { engineTools.ensureReady() } }
-        if (_settings.value.autoUpdate) pool.execute { runCatching { engineTools.updateIfStale() } }
+        // Warm up init + update check in the background; the first inspect/download also gates on
+        // awaitEngineReady(), so it can never race ahead with the stale bundled engine.
+        pool.execute { runCatching { awaitEngineReady() } }
     }
+
+    /**
+     * Blocks until engine init + (when enabled and stale) the yt-dlp update attempt have finished.
+     * [onStatus] receives human phase text for the UI. Safe to call from any background thread.
+     */
+    internal fun awaitEngineReady(onStatus: ((String) -> Unit)? = null) {
+        val settings = _settings.value
+        engineTools.ensureReadyAndUpdated(settings.channel, settings.autoUpdate) { phase ->
+            publishTools(phase = if (phase.contains("Updating")) "updating" else "checking")
+            onStatus?.invoke(phase)
+        }
+        publishTools(phase = if (engineTools.lastUpdateError != null) "error" else "ready")
+    }
+
+    private fun publishTools(phase: String) {
+        val version = engineTools.version()
+        val ffmpeg = if (engineTools.isInitialized) engineTools.ffmpegAvailable else null
+        val aria = if (engineTools.isInitialized) engineTools.aria2cAvailable else null
+        _engineState.value = _engineState.value.copy(
+            phase = phase,
+            version = version,
+            lastUpdatedAt = engineTools.lastUpdatedAt(),
+            updateError = engineTools.lastUpdateError?.let { ErrorMessages.friendly(it) },
+            ffmpegAvailable = ffmpeg,
+            aria2cAvailable = aria,
+        )
+        _tools.value = listOf(
+            ToolStatus(
+                "yt-dlp", phase, version,
+                engineTools.lastUpdateError?.let { "Update failed: ${ErrorMessages.friendly(it)}" },
+            ),
+            ToolStatus(
+                "ffmpeg",
+                when (ffmpeg) { true -> "ready"; false -> "unavailable"; null -> "checking" },
+                null,
+                if (ffmpeg == false) "Merging/converting unavailable on this device; single-file formats are used." else null,
+            ),
+            ToolStatus("photo engine", if (engineTools.isInitialized) "ready" else "checking", null),
+            ToolStatus(
+                "aria2c",
+                when (aria) { true -> "ready"; false -> "unavailable"; null -> "checking" },
+                null,
+                if (aria == false) "Multi-connection transfers unavailable; standard downloader is used." else null,
+            ),
+        )
+    }
+
+    internal fun noteError(raw: String?) {
+        val detail = ErrorMessages.detail(raw).takeIf { it.isNotBlank() } ?: return
+        _engineState.value = _engineState.value.copy(lastError = detail)
+    }
+
+    fun hasActiveJobs(): Boolean = synchronized(lock) { records.any { it.job.status.active } }
+
+    /** Fresh cached inspect info-json for this record, or null (signed URLs expire; 30 min budget). */
+    internal fun infoJsonFor(record: Record): File? =
+        record.infoJsonPath?.let(::File)?.takeIf {
+            it.isFile && System.currentTimeMillis() - it.lastModified() < INFO_JSON_FRESH_MS
+        }
 
     // ---- persistence & state ---------------------------------------------------------------
 
@@ -155,7 +220,13 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
 
     // ---- inspection ------------------------------------------------------------------------
 
-    fun inspect(url: String, session: String): InspectResult = inspector.inspect(url, session)
+    fun inspect(url: String, session: String, onPhase: ((String) -> Unit)? = null): InspectResult =
+        try {
+            inspector.inspect(url, session, onPhase = onPhase)
+        } catch (error: Exception) {
+            noteError(error.message)
+            throw error
+        }
 
     fun cancelInspection(session: String) = inspector.cancel(session)
 
@@ -186,7 +257,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
             folder = if (kind == MediaKind.VIDEO || kind == MediaKind.AUDIO) (format as? FormatRequest.Audio)?.target?.let { null } else null,
         )
         synchronized(lock) {
-            records = listOf(Record(job, format, options)) + records
+            records = listOf(Record(job, format, options, infoJsonPath = media.infoJsonPath)) + records
             saveQuietly()
         }
         publish()
@@ -392,6 +463,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     }
 
     internal fun fail(id: String, message: String, raw: String? = null) {
+        noteError(raw ?: message)
         mutate(id, persist = true) {
             if (!it.job.status.active) null
             else it.copy(job = it.job.copy(
@@ -403,40 +475,107 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         notifyService()
     }
 
-    /** Saves the produced files into the library database and completes the job. */
+    /**
+     * Publishes produced files to public Download/MUVI (MediaStore, so they appear in Gallery/Files),
+     * registers them in the library database and completes the job. Registration/publish failures are
+     * surfaced on the job instead of swallowed; the file itself is never lost silently.
+     */
     internal fun complete(id: String, files: List<File>, kind: MediaKind) {
         if (files.isEmpty()) { fail(id, "The download finished without saving a file."); return }
         val record = record(id) ?: return
         val folder = if (record.job.group != null) Providers.safeName(record.job.group.title) else folderLabel(record)
-        val total = runCatching { persistFiles(id, files, kind, folder) }.getOrElse { 0L }
-        mutate(id, persist = true) {
-            it.copy(job = it.job.copy(
-                status = JobStatus.COMPLETED, percent = 100f, speed = null, eta = null,
-                file = files.first().absolutePath, fileSize = total.takeIf { size -> size > 0 } ?: files.sumOf(File::length),
-                completedAt = System.currentTimeMillis(), phase = null, error = null, errorDetail = null,
-                folder = folder, retryAt = null, retryCount = 0,
-            ))
-        }
-        notifyService()
-    }
-
-    private fun persistFiles(id: String, files: List<File>, kind: MediaKind, folder: String): Long {
+        val warnings = mutableListOf<String>()
+        val published = files.map { file -> publishToDownloads(file, folder, warnings) }
         var total = 0L
         runBlocking {
-            files.forEachIndexed { index, file ->
-                total += file.length()
+            published.forEachIndexed { index, item ->
+                total += item.file.length()
                 val libraryKind = when (kind) {
                     MediaKind.VIDEO -> LibraryMediaKind.VIDEO
                     MediaKind.AUDIO -> LibraryMediaKind.MUSIC
                     MediaKind.PHOTOS -> LibraryMediaKind.OTHER
                 }
-                repo.registerDownloadedFile(
-                    jobId = "$id-$index", fileName = file.name, uri = file.toURI().toString(),
-                    kind = libraryKind, size = file.length(), folder = folder,
-                )
+                runCatching {
+                    repo.registerDownloadedFile(
+                        jobId = "$id-$index", fileName = item.file.name,
+                        uri = item.uri?.toString() ?: item.file.toURI().toString(),
+                        kind = libraryKind, size = item.file.length(), folder = folder,
+                    )
+                }.onFailure { error ->
+                    Log.w(TAG, "library registration failed for ${item.file.name}: ${error.message}")
+                    warnings += "Saved, but couldn't add it to the Library: ${error.message ?: "unknown error"}"
+                }
             }
         }
-        return total
+        val first = published.first()
+        mutate(id, persist = true) {
+            it.copy(job = it.job.copy(
+                status = JobStatus.COMPLETED, percent = 100f, speed = null, eta = null,
+                file = first.file.absolutePath, fileSize = total.takeIf { size -> size > 0 } ?: files.sumOf(File::length),
+                completedAt = System.currentTimeMillis(), phase = null,
+                error = warnings.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                errorDetail = warnings.takeIf { it.isNotEmpty() }?.joinToString("\n"),
+                folder = folder, retryAt = null, retryCount = 0,
+            ))
+        }
+        if (warnings.isNotEmpty()) noteError(warnings.joinToString("\n"))
+        DownloadService.notifyCompleted(context, record.job.title, first.uri)
+        notifyService()
+    }
+
+    private data class Published(val file: File, val uri: Uri?)
+
+    /**
+     * Copies [file] into public Download/MUVI[/folder] via MediaStore (API 29+; no permission needed)
+     * and removes the app-private original. Falls back to scanning the original in place, recording a
+     * warning, so the download is still findable and the failure is visible.
+     */
+    private fun publishToDownloads(file: File, folder: String, warnings: MutableList<String>): Published {
+        val relative = "Download/MUVI" + folder.takeIf { it.isNotBlank() && it != "MUVI Downloads" }
+            ?.let { "/" + Providers.safeName(it) }.orEmpty()
+        if (Build.VERSION.SDK_INT >= 29) {
+            val mime = MimeTypeMap.getSingleton()
+                .getMimeTypeFromExtension(file.extension.lowercase()) ?: "application/octet-stream"
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, file.name)
+                put(MediaStore.Downloads.MIME_TYPE, mime)
+                put(MediaStore.Downloads.RELATIVE_PATH, relative)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = context.contentResolver
+            val uri = runCatching { resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+            if (uri != null) {
+                val copied = runCatching {
+                    resolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                        ?: throw IllegalStateException("no output stream")
+                    val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+                    resolver.update(uri, done, null, null)
+                    true
+                }.getOrDefault(false)
+                if (copied) {
+                    // MediaStore may rename on collision ("name (1).mp4"); read back the real name.
+                    val actualName = runCatching {
+                        resolver.query(uri, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    }.getOrNull() ?: file.name
+                    val publicFile = File(
+                        Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                        relative.removePrefix("Download/") + "/" + actualName,
+                    )
+                    // Keep the public copy as the job's file; drop the app-private duplicate.
+                    runCatching { file.delete() }
+                    return Published(publicFile, uri)
+                }
+                runCatching { resolver.delete(uri, null, null) }
+            }
+            warnings += "Saved inside the app; couldn't publish it to Download/MUVI, so it may not appear in Gallery."
+        }
+        // Pre-29 or publish failed: at least make the file visible to media scanners.
+        runCatching {
+            MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), null, null)
+        }
+        return Published(file, null)
     }
 
     // ---- user actions ----------------------------------------------------------------------
@@ -521,7 +660,21 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     /** Deletes the saved file(s) and the row. */
     fun deleteFile(id: String) {
         val record = record(id) ?: return
-        record.job.file?.let { path -> runCatching { File(path).delete() } }
+        record.job.file?.let { path ->
+            val file = File(path)
+            if (!runCatching { file.delete() }.getOrDefault(false) && Build.VERSION.SDK_INT >= 29) {
+                // Public Download/MUVI copy: delete through MediaStore (scoped storage).
+                runCatching {
+                    val relative = "Download/" + path.substringAfter("/Download/", "")
+                        .substringBeforeLast('/', "")
+                    context.contentResolver.delete(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        "${MediaStore.Downloads.DISPLAY_NAME}=? AND ${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
+                        arrayOf(file.name, "$relative%"),
+                    )
+                }
+            }
+        }
         synchronized(lock) {
             records = records.filterNot { it.id == id }
             saveQuietly()
@@ -544,7 +697,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
 
     fun updateSettings(transform: (EngineSettings) -> EngineSettings) {
         val next = transform(_settings.value).let {
-            it.copy(concurrency = it.concurrency.coerceIn(1, 4), fragments = it.fragments.coerceIn(1, 16), organization = if (it.organization == "flat") "flat" else "platform")
+            it.copy(concurrency = it.concurrency.coerceIn(1, 4), fragments = it.fragments.coerceIn(1, 8), organization = if (it.organization == "flat") "flat" else "platform")
         }
         _settings.value = next
         settingsPrefs.edit()
@@ -557,32 +710,52 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
             .putBoolean("turbo", next.turbo)
             .putString("channel", next.channel)
             .putString("options", encodeOptionsJson(next.options))
+            .putBoolean("defaultsV2", true)
             .apply()
         pump()
     }
 
     private fun loadSettings(): EngineSettings {
         val prefs = settingsPrefs
+        // One-time gentler-defaults migration (v2): parallel 3->2, fragments 8->4, aria2c turbo
+        // on->off, embeds on->off. Old stored values were mostly untouched defaults, and the old
+        // defaults are part of why downloads got throttled/failed; users can re-enable any of them.
+        val migrated = prefs.getBoolean("defaultsV2", false)
+        val storedOptions = decodeOptions(prefs.getString("options", null))
         return EngineSettings(
             organization = prefs.getString("organization", "platform") ?: "platform",
-            concurrency = prefs.getInt("concurrency", 3).coerceIn(1, 4),
-            fragments = prefs.getInt("fragments", 8).coerceIn(1, 16),
+            concurrency = if (migrated) prefs.getInt("concurrency", 2).coerceIn(1, 4) else 2,
+            fragments = if (migrated) prefs.getInt("fragments", 4).coerceIn(1, 8) else 4,
             defaultPreset = DownloadPreset.of(prefs.getString("defaultPreset", null)),
-            options = decodeOptions(prefs.getString("options", null)),
+            options = if (migrated) storedOptions else storedOptions.copy(
+                embedThumbnail = false, embedMetadata = false, embedChapters = false,
+            ),
             autoUpdate = prefs.getBoolean("autoUpdate", true),
             wifiOnly = prefs.getBoolean("wifiOnly", false),
-            turbo = prefs.getBoolean("turbo", true),
+            turbo = if (migrated) prefs.getBoolean("turbo", false) else false,
             channel = prefs.getString("channel", "stable") ?: "stable",
         )
     }
 
-    fun importCookies(text: String) {
-        require(text.length < 2_000_000 && (text.startsWith("# Netscape HTTP Cookie File") || text.startsWith("# HTTP Cookie File"))) {
-            "Choose a Netscape-format cookies.txt file."
+    /** Persists Extras (embeds/subtitles/SponsorBlock) as the defaults for the next download. */
+    fun updateOptionsDefaults(options: DownloadOptions) {
+        updateSettings { it.copy(options = options) }
+    }
+
+    /**
+     * Validates and imports Netscape-format cookies; returns how many cookies were loaded.
+     * Throws [IllegalArgumentException] with a user-facing reason when the text is not usable.
+     */
+    fun importCookies(text: String): Int {
+        require(text.length < 2_000_000) { "That cookies file is too large." }
+        val count = Providers.countValidCookies(text)
+        require(count > 0) {
+            "No valid cookies found. Export a Netscape-format cookies.txt from your browser and paste the whole file."
         }
         cookiesFile.writeText(text)
         _hasCookies.value = true
         inspector.invalidate()
+        return count
     }
 
     fun clearCookies() {
@@ -591,23 +764,25 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         inspector.invalidate()
     }
 
-    fun importCookiesFrom(file: File) {
-        runCatching { file.readText() }.getOrNull()?.let { importCookies(it) }
+    fun importCookiesFrom(file: File): Int {
+        val text = runCatching { file.readText() }.getOrNull()
+            ?: throw IllegalArgumentException("Couldn't read that cookies file.")
+        return importCookies(text)
     }
 
-    /** Refreshes yt-dlp from its channel; progress is reflected in [tools]. */
+    companion object {
+        private const val TAG = "MuviEngine"
+        private const val INFO_JSON_FRESH_MS = 30 * 60_000L
+
+    }
+
+    /** Refreshes yt-dlp from its channel; progress/result are reflected in [tools] and [engineState]. */
     fun updateTools(force: Boolean = false) {
-        _tools.value = listOf(ToolStatus("yt-dlp", "updating", engineTools.version()), ToolStatus("ffmpeg", "ready", null), ToolStatus("photo engine", "ready", null))
+        publishTools(phase = "updating")
         pool.execute {
             val result = engineTools.update(_settings.value.channel, force)
-            _tools.value = listOf(
-                ToolStatus(
-                    "yt-dlp", if (result.isSuccess) "ready" else "error", engineTools.version(),
-                    result.exceptionOrNull()?.let { ErrorMessages.friendly(it.message) },
-                ),
-                ToolStatus("ffmpeg", "ready", null),
-                ToolStatus("photo engine", "ready", null),
-            )
+            if (result.isFailure) noteError(result.exceptionOrNull()?.message)
+            publishTools(phase = if (result.isSuccess) "ready" else "error")
         }
     }
 
@@ -624,7 +799,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         }
         val folder = if (base.isBlank()) output else File(output, base)
         folder.mkdirs()
-        val name = Providers.safeName(record.job.title)
+        val name = ArgsPolicy.escapeTemplate(Providers.safeName(record.job.title))
         val existing = folder.list()?.toList().orEmpty()
         var suffix = 0
         var template: String
@@ -632,7 +807,8 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
             val stem = if (suffix == 0) name else "$name (${suffix + 1})"
             template = File(folder, "$stem.%(ext)s").absolutePath
             val reserved = records.any { it.id != id && it.template == template }
-            if (!reserved && existing.none { it.startsWith("$stem.") }) break
+            val plainStem = stem.replace("%%", "%")
+            if (!reserved && existing.none { it.startsWith("$plainStem.") }) break
             suffix++
         }
         replace(record.copy(template = template))
@@ -705,6 +881,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
             .put("format", encodeFormat(record.format))
             .put("options", encodeOptionsJson(record.options))
             .put("template", record.template)
+            .put("infoJsonPath", record.infoJsonPath)
     }
 
     private fun decode(json: JSONObject): Record {
@@ -738,7 +915,11 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
                 )
             },
         )
-        return Record(job, decodeFormat(json.optJSONObject("format")), decodeOptions(json.optString("options", null)), json.optString("template").takeIf { it.isNotBlank() && it != "null" })
+        return Record(
+            job, decodeFormat(json.optJSONObject("format")), decodeOptions(json.optString("options", null)),
+            json.optString("template").takeIf { it.isNotBlank() && it != "null" },
+            json.optString("infoJsonPath").takeIf { it.isNotBlank() && it != "null" },
+        )
     }
 
     private fun encodeFormat(format: FormatRequest): JSONObject = when (format) {
@@ -776,9 +957,9 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
                     subs?.optBoolean("enabled") ?: false, subs?.optString("languages", "en.*") ?: "en.*",
                     subs?.optBoolean("auto") ?: false, subs?.optBoolean("embed", true) ?: true,
                 ),
-                embedThumbnail = json.optBoolean("embedThumbnail", true),
-                embedMetadata = json.optBoolean("embedMetadata", true),
-                embedChapters = json.optBoolean("embedChapters", true),
+                embedThumbnail = json.optBoolean("embedThumbnail", false),
+                embedMetadata = json.optBoolean("embedMetadata", false),
+                embedChapters = json.optBoolean("embedChapters", false),
                 sponsorBlock = json.optString("sponsorBlock", "off"),
                 writeThumbnail = json.optBoolean("writeThumbnail", false),
             )

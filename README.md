@@ -1,38 +1,36 @@
-﻿# MUVI Plus
+# MUVI Plus
 
-MUVI Plus is an Android media app for downloading, playing, and managing local media. It runs on Android 8.0 (API 26) and later.
+<p align="center"><img src="docs/logo.png" width="160" alt="MUVI Plus logo" /></p>
+
+MUVI Plus is an Android video downloader and movie player. Download it. Watch it. Yours.
+It runs on Android 8.0 (API 26) and later.
 
 ## Features
 
 ### Downloads
-- Paste a link from supported platforms and download video or audio.
-- Pick quality and format (MP4, MP3, audio-only).
-- Track active downloads with progress, pause, and resume.
-- Browse recently downloaded files by date.
-- Open a share link straight into the app.
+- Paste a link or share it to MUVI Plus from any app, and download video or audio.
+- Pick quality and format (1080p / 720p / 480p / audio, MP4, MP3 and more).
+- Track active downloads with progress, pause, resume and cancel.
+- Downloads land in your public Downloads folder and show up in your gallery and library.
 
-### Music (powered by LastWave)
-- Full music player with queue, lyrics, search, and playlists.
-- Jam: listen together in real time with a code.
-- Mini player stays on screen while you browse.
-- Synced lyrics (`.lrc` sidecar files).
-- Themes: light, dark, AMOLED, and artwork colors.
+### Videos
+- Browse device videos and folders, search and sort, grid or list view.
+- Continue watching where you left off.
+- Playlists, streams and network servers (FTP / SFTP / SMB).
 
-### Video
-- Browse device videos and folders.
-- Search, sort, and switch grid or list view.
-- Hero card for the last played video.
-- Resume where you left off.
+### Movie player
+- Clean, minimal player: centered title, thin orange seek bar, elapsed and remaining time.
+- Gestures: double-tap seek, swipe brightness/volume, pinch zoom, long-press 2x.
+- Subtitle and audio tracks, subtitle delay and style, playback speed, aspect ratio,
+  picture-in-picture, background play, sleep timer, A-B repeat, screen lock.
+- Plays MKV, HEVC, AC3/DTS audio and embedded subtitles.
 
 ### Library
-- All local media in one place: videos, music, and downloads.
-- Filter by type, search, and sort.
-- Storage overview and permission banner.
+- Downloads and device videos in one place, with storage overview and filters.
 
 ### Settings
-- Appearance, audio, and playback quality.
-- Library paths and scan options.
-- App updates from GitHub.
+- Appearance (System / Light / Dark / AMOLED), downloads, playback, library and storage.
+- In-app updates from GitHub releases.
 
 ## Build
 
@@ -41,36 +39,42 @@ MUVI Plus is an Android media app for downloading, playing, and managing local m
 ./gradlew :app:assembleRelease
 ```
 
-APKs are written to `app/build/outputs/apk/`.
+APKs are written to `app/build/outputs/apk/` (per-ABI plus universal).
 
 ## Release signing
 
-Release builds are signed with a fixed keystore so future updates install over previous versions without a signature mismatch. The keystore and `keystore.properties` are kept local (not committed). To build a signed release locally, provide `keystore/muvi-release.jks` and `keystore.properties` (or the `MUVI_KEYSTORE_*` environment variables).
+Release builds are signed with a fixed keystore so future updates install over previous
+versions without a signature mismatch. The keystore and `keystore.properties` are kept
+local (not committed). To build a signed release locally, provide
+`keystore/muvi-release.jks` and `keystore.properties` (or the `MUVI_KEYSTORE_*`
+environment variables).
+
+## Creator
+
+Made by **Bishal Aryal** — [bishalaryal.com.np](https://bishalaryal.com.np) ·
+[mail@bishalaryal.com.np](mailto:mail@bishalaryal.com.np)
+
+- ☕ [Buy me a coffee](https://paypal.me/vishalaryal) — help me grow this project
+- ⭐ [Give a star on GitHub](https://github.com/arybishal/muvi-plus)
 
 ## Credits
 
-- **[LastWave (Clash-Projects/LastWave-Native)](https://github.com/Clash-Projects/LastWave-Native)** by Clash Projects — the music player module integrated into MUVI Plus is based on LastWave (GPL-3.0). Huge thanks to the LastWave authors and contributors.
-- **[youtubedl-android](https://github.com/junkfood02/youtubedl-android)** by JunkFood02 — download engine (yt-dlp/FFmpeg/Aria2c Android builds).
-- **[Jetpack Compose](https://developer.android.com/jetpack/compose)** / **[Material 3](https://m3.material.io/)** — UI toolkit.
-- **[AndroidX Media3](https://developer.android.com/media/media3)** (ExoPlayer, MediaSession) — media playback.
+- **[yt-dlp](https://github.com/yt-dlp/yt-dlp)** via
+  **[youtubedl-android](https://github.com/junkfood02/youtubedl-android)** by JunkFood02 —
+  download engine (yt-dlp/FFmpeg/Aria2c Android builds).
 - **[libVLC (VideoLAN)](https://www.videolan.org/vlc/libvlc.html)** — video playback engine.
-- **[Hilt](https://dagger.dev/hilt/)** / Dagger — dependency injection.
-- **[Room](https://developer.android.com/training/data-storage/room)** — local database.
-- **[DataStore](https://developer.android.com/topic/libraries/architecture/datastore)** — preferences storage.
+- **[Jetpack Compose](https://developer.android.com/jetpack/compose)** /
+  **[Material 3](https://m3.material.io/)** — UI toolkit.
 - **[Coil](https://coil-kt.github.io/coil/)** — image loading.
-- **[OkHttp](https://square.github.io/okhttp/)** & **[Retrofit](https://square.github.io/retrofit/)** — networking.
-- **[Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines)** & **[kotlinx.serialization](https://github.com/Kotlin/kotlinx.serialization)** — async and serialization.
-- **[Oboe](https://github.com/google/oboe)** — low-latency/USB audio (LastWave).
-- **[Jellyfin Media3 FFmpeg decoder](https://github.com/jellyfin/jellyfin-androidx-media)** — extended audio decoding.
-- **[Innertube (MetrolistGroup)](https://github.com/MetrolistGroup/innertubex)** — YouTube Music integration (LastWave).
-- **[Jsoup](https://jsoup.org/)** — HTML parsing.
-- **[Backdrop](https://github.com/Kyant0/AndroidLiquidGlass)**, **[Shapes](https://github.com/Kyant0/shapes)** (Kyant0), **[Liquid](https://github.com/fletchmckee/liquid)** — visual effects.
-- **[Glance](https://developer.android.com/jetpack/compose/glance)** — app widgets.
-- **[NanoHTTPD](https://github.com/NanoHttpd/nanohttpd)** — local HTTP server (LastWave).
-- **[commons-net](https://commons.apache.org/proper/commons-net/)**, **[JSch](https://github.com/mwiede/jsch)**, **[jcifs-ng](https://github.com/AgNO3/jcifs-ng)** — network protocol support.
+- **[OkHttp](https://square.github.io/okhttp/)** — networking.
+- **[Kotlin Coroutines](https://github.com/Kotlin/kotlinx.coroutines)** — async.
+- **[commons-net](https://commons.apache.org/proper/commons-net/)**,
+  **[JSch](https://github.com/mwiede/jsch)**,
+  **[jcifs-ng](https://github.com/AgNO3/jcifs-ng)** — network protocol support.
 
 If you believe a library or contributor is missing from this list, please open an issue.
 
 ## License
 
-See the repository for license details. The integrated LastWave module is derived from LastWave (GPL-3.0); see the LastWave project for its license terms.
+See the repository for license details. MUVI Plus bundles libVLC and yt-dlp; see those
+projects for their license terms (GPL family).

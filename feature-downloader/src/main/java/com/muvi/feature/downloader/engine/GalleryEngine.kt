@@ -38,8 +38,11 @@ class GalleryEngine(private val context: Context, private val tools: Tools) {
         return target
     }
 
-    /** Runs gallery-dl with [args] (after `-m gallery_dl`). */
-    fun run(args: List<String>, timeoutSeconds: Long, onLine: ((String) -> Unit)? = null, cancelled: () -> Boolean = { false }): Output {
+    /** Runs gallery-dl with [args] (after `-m gallery_dl`), serialized against engine updates. */
+    fun run(args: List<String>, timeoutSeconds: Long, onLine: ((String) -> Unit)? = null, cancelled: () -> Boolean = { false }): Output =
+        tools.withExecution { runInternal(args, timeoutSeconds, onLine, cancelled) }
+
+    private fun runInternal(args: List<String>, timeoutSeconds: Long, onLine: ((String) -> Unit)?, cancelled: () -> Boolean): Output {
         val python = File(context.applicationInfo.nativeLibraryDir, "libpython.so")
         if (!python.isFile) throw IOException("The photo engine is not available on this device.")
         tools.ensureReady()
@@ -73,8 +76,12 @@ class GalleryEngine(private val context: Context, private val tools: Tools) {
     }
 
     /** The `-j` listing of [url] (up to 200 items). */
-    fun inspect(url: String, cookiesFile: String? = null, timeoutSeconds: Long = 25, cancelled: () -> Boolean = { false }): String {
+    fun inspect(url: String, cookiesFile: String? = null, timeoutSeconds: Long = 45, cancelled: () -> Boolean = { false }): String {
         val output = run(GalleryLogic.inspectArgs(url, cookiesFile), timeoutSeconds, cancelled = cancelled)
+        if (output.stdout.isBlank() && output.stderr.isNotBlank()) {
+            throw IllegalStateException(GalleryLogic.errorText(output.stderr, output.timedOut))
+        }
+        if (output.timedOut) throw IllegalStateException("Reading this link timed out. Try again.")
         return output.stdout
     }
 

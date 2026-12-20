@@ -29,14 +29,27 @@ class Inspector(private val engine: MediaEngine) {
         synchronized(lock) { cache.clear() }
     }
 
-    fun inspect(input: String, session: String, timeoutMs: Long = 30_000): InspectResult {
+    /**
+     * Reads one link. [onPhase] reports human progress ("Preparing download engine…", "Reading link…")
+     * so a slow extraction never looks frozen. Default budget 90 s: current YouTube extraction does
+     * JS challenge solving that alone can take 10-16 s on a flagship, longer on a budget phone.
+     */
+    fun inspect(
+        input: String,
+        session: String,
+        timeoutMs: Long = INSPECT_TIMEOUT_MS,
+        onPhase: ((String) -> Unit)? = null,
+    ): InspectResult {
         val url = Providers.validateUrl(input)
+        engine.awaitEngineReady(onPhase)
         synchronized(lock) {
             cache[url]?.takeIf { System.currentTimeMillis() - it.second < CACHE_MS }?.let { return it.first }
         }
+        onPhase?.invoke("Reading link…")
         val started = System.currentTimeMillis()
         val result = try {
-            if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, timeoutMs) else inspectMediaFirst(url, session, timeoutMs)
+            if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, timeoutMs, onPhase)
+            else inspectMediaFirst(url, session, timeoutMs, onPhase)
         } catch (error: Exception) {
             cancelled.remove(session)
             android.util.Log.i("MuviInspect", "inspect failed in ${System.currentTimeMillis() - started} ms: ${error.message?.take(160)}")
@@ -51,20 +64,42 @@ class Inspector(private val engine: MediaEngine) {
         return result
     }
 
-    private fun inspectGalleryFirst(url: String, session: String, timeoutMs: Long): InspectResult = try {
+    private fun inspectGalleryFirst(
+        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)?,
+    ): InspectResult = try {
         inspectPhotos(url, session)
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
-        try { inspectMedia(url, session, timeoutMs) } catch (_: Exception) { throw error }
+        onPhase?.invoke("Reading link as video…")
+        try { inspectMedia(url, session, timeoutMs) } catch (mediaError: Exception) { throw moreInformative(error, mediaError) }
     }
 
-    private fun inspectMediaFirst(url: String, session: String, timeoutMs: Long): InspectResult = try {
+    private fun inspectMediaFirst(
+        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)?,
+    ): InspectResult = try {
         inspectMedia(url, session, timeoutMs)
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
         if (error.message?.contains("cancelled", true) == true) throw error
         // The download engine found no video: its photos, if any.
-        try { inspectPhotos(url, session) } catch (_: Exception) { throw error }
+        onPhase?.invoke("Checking for photos…")
+        try { inspectPhotos(url, session) } catch (photoError: Exception) { throw moreInformative(error, photoError) }
+    }
+
+    /** When both engines fail, surface the error that tells the user what to do next. */
+    private fun moreInformative(first: Exception, second: Exception): Exception {
+        fun score(error: Exception): Int {
+            val text = error.message.orEmpty()
+            return when {
+                ErrorMessages.throttled(text) || ErrorMessages.isBotCheck(text) -> 4
+                text.contains("sign in", true) || text.contains("private", true) ||
+                    text.contains("age", true) || text.contains("403") -> 3
+                text.contains("timed out", true) -> 1
+                text.isBlank() -> 0
+                else -> 2
+            }
+        }
+        return if (score(second) > score(first)) second else first
     }
 
     private fun inspectMedia(url: String, session: String, timeoutMs: Long): InspectResult {
@@ -80,11 +115,17 @@ class Inspector(private val engine: MediaEngine) {
         check(start in 0 until end) { "This link didn't return any media." }
         val info = JSONObject(text.substring(start, end + 1))
         if (Formats.isCollection(info)) return InspectResult.Collection(url, info.optString("title").takeIf { it.isNotBlank() })
-        return InspectResult.Media(Formats.mediaInfo(url, info))
+        // Cache the raw info-json so the download can reuse this extraction (--load-info-json)
+        // instead of re-extracting (and re-solving challenges) from scratch.
+        val infoFile = runCatching {
+            val dir = File(engine.cacheDir, "info").apply { mkdirs() }
+            File(dir, "${key(url)}.json").apply { writeText(info.toString()) }
+        }.getOrNull()
+        return InspectResult.Media(Formats.mediaInfo(url, info).copy(infoJsonPath = infoFile?.absolutePath))
     }
 
     private fun inspectPhotos(url: String, session: String): InspectResult {
-        val listing = engine.galleryEngine.inspect(url, timeoutSeconds = GALLERY_INSPECT_SECONDS, cancelled = { cancelled.contains(session) })
+        val listing = engine.galleryEngine.inspect(url, cookiesFile = cookiesFile()?.absolutePath, timeoutSeconds = GALLERY_INSPECT_SECONDS, cancelled = { cancelled.contains(session) })
         check(!cancelled.contains(session)) { "Inspection cancelled. Ready items are kept." }
         val post = GalleryRead.read(listing, url)
             ?: throw IllegalStateException("This link has no downloadable video or images.")
@@ -96,9 +137,9 @@ class Inspector(private val engine: MediaEngine) {
 
     private fun request(url: String): YoutubeDLRequest = YoutubeDLRequest(url).apply {
         addOption("--ignore-config")
-        addOption("--no-warnings")
-        addOption("--socket-timeout", "15")
-        addOption("--extractor-retries", "1")
+        // No --no-warnings: PO-token/SABR/client warnings are exactly the diagnosis we need.
+        addOption("--socket-timeout", "20")
+        addOption("--extractor-retries", "2")
         ArgsPolicy.engineCache(engine.cacheDir).forEach { option ->
             if (option.value == null) addOption(option.name) else addOption(option.name, option.value)
         }
@@ -109,7 +150,7 @@ class Inspector(private val engine: MediaEngine) {
 
     /** Runs one request with a deadline; returns its stdout. */
     private fun execute(request: YoutubeDLRequest, session: String, timeoutMs: Long, onLine: ((String) -> Unit)? = null): String {
-        engine.engineTools.ensureReady()
+        engine.awaitEngineReady()
         val finished = java.util.concurrent.atomic.AtomicBoolean(false)
         val watchdog = Thread {
             try {
@@ -124,7 +165,9 @@ class Inspector(private val engine: MediaEngine) {
             } catch (_: Exception) { }
         }.apply { isDaemon = true; start() }
         try {
-            val response = YoutubeDL.getInstance().execute(request, session) { _, _, line -> onLine?.invoke(line) }
+            val response = engine.engineTools.withExecution {
+                YoutubeDL.getInstance().execute(request, session) { _, _, line -> onLine?.invoke(line) }
+            }
             if (cancelled.contains(session)) throw IllegalStateException("Inspection cancelled. Ready items are kept.")
             if (timedOut.remove(session)) throw IllegalStateException("Reading this link timed out. Try again.")
             return response.out
@@ -208,7 +251,8 @@ class Inspector(private val engine: MediaEngine) {
 
     companion object {
         const val CACHE_MS = 10 * 60_000L
-        const val PAGE_DEADLINE_MS = 60_000L
-        const val GALLERY_INSPECT_SECONDS = 25L
+        const val INSPECT_TIMEOUT_MS = 90_000L
+        const val PAGE_DEADLINE_MS = 90_000L
+        const val GALLERY_INSPECT_SECONDS = 45L
     }
 }
