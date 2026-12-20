@@ -6,6 +6,16 @@
 # yt-dlp / FFmpeg / aria2c Android bundles: reflection + native entry points.
 -keep class com.yausername.** { *; }
 -dontwarn com.yausername.**
+# youtubedl-android unzips its Python/ffmpeg/aria2c payloads with Apache Commons Compress.
+# ExtraFieldUtils reflectively instantiates ZipExtraField implementations in its static
+# initializer; without these keeps R8 renames them and makes them abstract, so init dies
+# with ExceptionInInitializerError ("class yo0 is not a concrete class") in release only.
+-keep class org.apache.commons.compress.** { *; }
+-dontwarn org.apache.commons.compress.**
+-keep class org.tukaani.xz.** { *; }
+-dontwarn org.tukaani.xz.**
+-keep class org.apache.commons.lang3.** { *; }
+-dontwarn org.apache.commons.lang3.**
 # JSch / jcifs-ng / commons-net (network shares) use reflection heavily.
 -keep class com.jcraft.jsch.** { *; }
 -dontwarn com.jcraft.jsch.**

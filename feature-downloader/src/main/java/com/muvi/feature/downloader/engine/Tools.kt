@@ -202,14 +202,27 @@ internal object EngineStateLogic {
         else -> "checking"
     }
 
-    /** Human, copyable description of any failure, including Errors with no message. */
+    /**
+     * Human, copyable description of any failure: real exception class, message and the
+     * whole cause chain (e.g. ExceptionInInitializerError caused by the reflective
+     * Commons Compress failure), never just an obfuscated class name like "yo0".
+     */
     fun describe(error: Throwable): String {
-        val detail = ErrorMessages.detail(error.message)
-        val name = error.javaClass.simpleName.ifBlank { "Error" }
-        return when {
-            detail.isNotBlank() -> detail
-            !error.message.isNullOrBlank() -> error.message!!.trim()
-            else -> "Download engine failed to start ($name)."
+        val parts = mutableListOf<String>()
+        var current: Throwable? = error
+        var depth = 0
+        while (current != null && depth < 5) {
+            val name = current.javaClass.name
+            val msg = ErrorMessages.detail(current.message).ifBlank { current.message?.trim().orEmpty() }
+            parts += if (msg.isNotBlank() && msg != name && msg != current.javaClass.simpleName) {
+                "$name: $msg"
+            } else {
+                name
+            }
+            current = current.cause?.takeIf { it !== current }
+            depth++
         }
+        return parts.joinToString(" <- caused by ")
+            .ifBlank { "Download engine failed to start." }
     }
 }

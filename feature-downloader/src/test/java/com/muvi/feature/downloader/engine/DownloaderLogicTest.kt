@@ -173,6 +173,15 @@ class EngineStateLogicTest {
         assertEquals("unavailable", EngineStateLogic.toolState(false, initAttempted = true, phase = "ready"))
     }
 
+    @Test fun describeShowsCauseChainWithRealClassNames() {
+        val root = IllegalStateException("class X is not a concrete class")
+        val wrapped = ExceptionInInitializerError(root)
+        val text = EngineStateLogic.describe(wrapped)
+        assertTrue(text.contains("ExceptionInInitializerError"))
+        assertTrue(text.contains("IllegalStateException"))
+        assertTrue(text.contains("not a concrete class"))
+    }
+
     @Test fun describeHandlesErrorsWithoutMessage() {
         assertTrue(EngineStateLogic.describe(UnsatisfiedLinkError()).contains("UnsatisfiedLinkError"))
         assertTrue(EngineStateLogic.describe(IllegalStateException("init blew up")).contains("init blew up"))

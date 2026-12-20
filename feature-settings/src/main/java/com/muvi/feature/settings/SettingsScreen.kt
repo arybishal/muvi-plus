@@ -186,22 +186,17 @@ fun SettingsScreen(
         contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MuviSpacing.md),
     ) {
-        item { MuviTopBar("Settings", "Appearance, downloads, playback and more") }
+        item(key = "topbar", contentType = "header") { MuviTopBar("Settings", "Appearance, downloads, playback and more") }
 
         // ---------- Appearance ----------
-        item { MuviSectionHeader("Appearance") }
-        item {
+        item(key = "header-Appearance", contentType = "header") { MuviSectionHeader("Appearance") }
+        item(key = "card-1", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 ChoiceRow(
                     icon = Icons.Outlined.DarkMode,
                     title = "Theme",
                     subtitle = "System follows your phone theme; AMOLED is true black.",
-                    options = listOf(
-                        MuviPreferences.THEME_SYSTEM to "System",
-                        MuviPreferences.THEME_LIGHT to "Light",
-                        MuviPreferences.THEME_DARK to "Dark",
-                        MuviPreferences.THEME_AMOLED to "AMOLED",
-                    ),
+                    options = THEME_OPTIONS,
                     selected = themeMode,
                     onSelect = { scope.launch { prefs.setThemeMode(it) } },
                 )
@@ -233,8 +228,8 @@ fun SettingsScreen(
         }
 
         // ---------- Downloads ----------
-        item { MuviSectionHeader("Downloads") }
-        item {
+        item(key = "header-Downloads", contentType = "header") { MuviSectionHeader("Downloads") }
+        item(key = "card-2", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 if (downloadSummary != null) {
                     NavRow(
@@ -269,8 +264,8 @@ fun SettingsScreen(
         }
 
         // ---------- Playback ----------
-        item { MuviSectionHeader("Playback") }
-        item {
+        item(key = "header-Playback", contentType = "header") { MuviSectionHeader("Playback") }
+        item(key = "card-3", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 ToggleRow(
                     title = "Resume playback",
@@ -299,9 +294,7 @@ fun SettingsScreen(
                 ChoiceRow(
                     title = "Double-tap seek",
                     subtitle = "Jump forward or back by this much.",
-                    options = MuviPreferences.DOUBLE_TAP_SEEK_OPTIONS.map {
-                        it.toString() to "${it}s"
-                    },
+                    options = SEEK_OPTIONS,
                     selected = seekSeconds.toString(),
                     onSelect = {
                         scope.launch { prefs.setDoubleTapSeekSeconds(it.toInt()) }
@@ -311,11 +304,7 @@ fun SettingsScreen(
                 ChoiceRow(
                     title = "Subtitle size",
                     subtitle = "Text size for subtitles in the player.",
-                    options = listOf(
-                        MuviPreferences.SUBTITLE_SMALL to "Small",
-                        MuviPreferences.SUBTITLE_MEDIUM to "Medium",
-                        MuviPreferences.SUBTITLE_LARGE to "Large",
-                    ),
+                    options = SUBTITLE_OPTIONS,
                     selected = subtitleSize,
                     onSelect = { scope.launch { prefs.setSubtitleSize(it) } },
                 )
@@ -323,8 +312,8 @@ fun SettingsScreen(
         }
 
         // ---------- Library & storage ----------
-        item { MuviSectionHeader("Library & storage") }
-        item {
+        item(key = "header-Library & storage", contentType = "header") { MuviSectionHeader("Library & storage") }
+        item(key = "card-4", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 NavRow(
                     icon = Icons.Outlined.Refresh,
@@ -373,8 +362,8 @@ fun SettingsScreen(
         }
 
         // ---------- App update ----------
-        item { MuviSectionHeader("App update") }
-        item {
+        item(key = "header-App update", contentType = "header") { MuviSectionHeader("App update") }
+        item(key = "card-5", contentType = "card") {
             MuviSurfaceCard(padding = MuviSpacing.md) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconBadge(Icons.Outlined.SystemUpdate)
@@ -455,8 +444,8 @@ fun SettingsScreen(
         }
 
         // ---------- About ----------
-        item { MuviSectionHeader("About") }
-        item {
+        item(key = "header-About", contentType = "header") { MuviSectionHeader("About") }
+        item(key = "card-6", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 Row(
                     modifier = Modifier.padding(horizontal = MuviSpacing.md, vertical = 12.dp),
@@ -508,8 +497,8 @@ fun SettingsScreen(
         }
 
         // ---------- Creator (always last) ----------
-        item { MuviSectionHeader("Creator") }
-        item {
+        item(key = "header-Creator", contentType = "header") { MuviSectionHeader("Creator") }
+        item(key = "card-7", contentType = "card") {
             MuviSurfaceCard(padding = 0.dp) {
                 InfoRow(
                     icon = Icons.Outlined.Person,
@@ -566,7 +555,7 @@ fun SettingsScreen(
             }
         }
 
-        item { Spacer(Modifier.height(24.dp)) }
+        item(key = "bottom-spacer", contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
     }
 
     if (showClearHistoryConfirm) {
@@ -615,6 +604,21 @@ fun SettingsScreen(
         )
     }
 }
+
+// Stable option lists: allocated once, so ChoiceRow never sees a new list identity
+// on recomposition while scrolling (scroll jitter fix).
+private val THEME_OPTIONS = listOf(
+    MuviPreferences.THEME_SYSTEM to "System",
+    MuviPreferences.THEME_LIGHT to "Light",
+    MuviPreferences.THEME_DARK to "Dark",
+    MuviPreferences.THEME_AMOLED to "AMOLED",
+)
+private val SEEK_OPTIONS = MuviPreferences.DOUBLE_TAP_SEEK_OPTIONS.map { it.toString() to "${it}s" }
+private val SUBTITLE_OPTIONS = listOf(
+    MuviPreferences.SUBTITLE_SMALL to "Small",
+    MuviPreferences.SUBTITLE_MEDIUM to "Medium",
+    MuviPreferences.SUBTITLE_LARGE to "Large",
+)
 
 private const val LICENSES_TEXT =
     "MUVI Plus is built with open-source components:\n\n" +
@@ -731,17 +735,19 @@ private fun ToggleRow(
                 color = MuviColors.TextSecondary,
             )
         }
+        val scheme = MaterialTheme.colorScheme
+        val switchColors = SwitchDefaults.colors(
+            checkedThumbColor = scheme.onPrimary,
+            checkedTrackColor = scheme.primary,
+            uncheckedThumbColor = scheme.onSurfaceVariant,
+            uncheckedTrackColor = scheme.surfaceContainerHigh,
+            uncheckedBorderColor = MuviColors.Border,
+        )
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
-                checkedTrackColor = MaterialTheme.colorScheme.primary,
-                uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                uncheckedBorderColor = MuviColors.Border,
-            ),
+            colors = switchColors,
         )
     }
 }
