@@ -104,7 +104,9 @@ class Tools(private val context: Context) {
                 return
             }
             if (updateCheckedThisProcess) return
-            if (autoUpdate && isStale()) {
+            // First run ever (never updated): always refresh once — the bundled engine is stale
+            // by construction. After that the user's auto-update toggle governs.
+            if ((autoUpdate || lastUpdatedAt() == 0L) && isStale()) {
                 onStatus?.invoke("Updating download engine…")
                 val result = update(channel, force = false)
                 if (result.isFailure) {
@@ -151,9 +153,13 @@ class Tools(private val context: Context) {
                 } else {
                     val updateChannel =
                         if (channel == "nightly") YoutubeDL.UpdateChannel._NIGHTLY else YoutubeDL.UpdateChannel._STABLE
-                    executionLock.write {
+                    val before = version()
+                    val status = executionLock.write {
                         YoutubeDL.getInstance().updateYoutubeDL(context, updateChannel)
                     }
+                    val after = version()
+                    Log.i(TAG, "engine update channel=$channel status=$status version $before -> $after")
+                    check(!after.isNullOrBlank()) { "Download engine update did not produce a usable version." }
                     prefs.edit()
                         .putLong("updatedAt", System.currentTimeMillis())
                         .putString("version", version())

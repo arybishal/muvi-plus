@@ -187,3 +187,39 @@ class EngineStateLogicTest {
         assertTrue(EngineStateLogic.describe(IllegalStateException("init blew up")).contains("init blew up"))
     }
 }
+
+class YoutubeClientsTest {
+    @Test fun chainStartsWithDefaultThenPoTokenFreeClients() {
+        assertNull(YoutubeClients.attempts.first())
+        assertEquals(listOf("visionos", "android_vr", "web_embedded"), YoutubeClients.attempts.drop(1).take(3))
+        assertTrue(ArgsPolicy.youtubeClient(null).isEmpty())
+        assertEquals(
+            listOf(Arg("--extractor-args", "youtube:player_client=visionos")),
+            ArgsPolicy.youtubeClient("visionos"),
+        )
+    }
+
+    @Test fun botCheckAndSabRWorthClientFallback() {
+        val bot = "ERROR: [youtube] m3GEpmRCrnc: Sign in to confirm you're not a bot."
+        assertTrue(YoutubeClients.shouldFallback(bot))
+        assertEquals(1, YoutubeClients.next(0, bot))
+        assertTrue(YoutubeClients.shouldFallback("WARNING: [youtube] The current session has been rejected (PO Token)"))
+        assertTrue(YoutubeClients.shouldFallback("ERROR: unable to download video data: HTTP Error 403: Forbidden"))
+        assertTrue(YoutubeClients.shouldFallback("ERROR: [youtube] abc: No video formats found!"))
+    }
+
+    @Test fun permanentErrorsDoNotWalkTheChain() {
+        assertNull(YoutubeClients.next(0, "ERROR: Private video. Sign in if you've been granted access"))
+        assertNull(YoutubeClients.next(0, "ERROR: This video is unavailable"))
+        assertNull(YoutubeClients.next(YoutubeClients.attempts.lastIndex, "Sign in to confirm you're not a bot"))
+    }
+
+    @Test fun scrubKeepsUrlsIntact() {
+        val raw = "See https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp for details"
+        val scrubbed = ErrorMessages.scrub(raw)
+        assertTrue(scrubbed.contains("https://github.com/yt-dlp/yt-dlp/wiki/FAQ"))
+        assertFalse(scrubbed.contains("the engine"))
+        // Local binary paths are still hidden.
+        assertTrue(ErrorMessages.scrub("failed: /data/data/com.muvi.player/files/yt-dlp exited").contains("the engine"))
+    }
+}

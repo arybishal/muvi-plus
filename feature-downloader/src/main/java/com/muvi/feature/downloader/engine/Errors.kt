@@ -4,7 +4,9 @@ package com.muvi.feature.downloader.engine
 object ErrorMessages {
     const val RATE_LIMIT_MESSAGE = "The site is limiting downloads right now. Wait a few minutes, then try again."
     const val BOT_MESSAGE =
-        "The site is asking for a sign-in check (bot check). Wait a while and retry, or add sign-in cookies in Download settings, then retry."
+        "YouTube is asking for a sign-in check (bot check) on this network, even after trying its other player clients. " +
+            "Wait a while, switch network (Wi-Fi/mobile data) and retry. As a last resort, export a Netscape cookies.txt " +
+            "from a browser signed in to YouTube and add it in Download settings, then retry."
     const val AGE_MESSAGE =
         "This video is age-restricted. Add sign-in cookies from an account that can watch it in Download settings, then retry."
     const val PO_TOKEN_MESSAGE =
@@ -67,7 +69,8 @@ object ErrorMessages {
         var text = raw.orEmpty()
         text = Regex("^(ERROR:\\s*)+", RegexOption.MULTILINE).replace(text, "")
         text = Regex("""(?m)^\[[\w.:-]+]\s*""").replace(text, "")
-        text = text.replace(Regex("""(?:/[\w.\-]+)+/(?:yt-dlp|ffmpeg|aria2c|python[\d.]*)"""), "the engine")
+        // Local binary paths only — never mangle URLs (https://github.com/yt-dlp/... stays intact).
+        text = text.replace(Regex("""(?<![\w:/])(?:/[\w.\-]+)+/(?:yt-dlp|ffmpeg|aria2c|python[\d.]*)"""), "the engine")
         return text.replace(Regex("\\s+"), " ").trim()
     }
 
@@ -79,6 +82,18 @@ object ErrorMessages {
     }
 
     fun isBotCheck(raw: String?): Boolean = botCheck.containsMatchIn(raw.orEmpty())
+
+    /**
+     * Failures another YouTube player client may get past: bot check, PO-token/SABR refusal,
+     * 403, or an extraction that returned no usable formats (SABR-only / DRM'd client).
+     */
+    fun clientFallbackWorthy(raw: String?): Boolean {
+        val text = raw.orEmpty()
+        return botCheck.containsMatchIn(text) || poToken.containsMatchIn(text) ||
+            forbidden.containsMatchIn(text) ||
+            rx("no video formats found|no downloadable formats|requested format is not available|" +
+                "only images are available|sign in to confirm").containsMatchIn(text)
+    }
 
     fun transient(raw: String?): Boolean =
         !throttled(raw) && rx(

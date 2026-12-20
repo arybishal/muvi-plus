@@ -17,6 +17,10 @@ internal class DownloadRunner(private val engine: MediaEngine) {
         val useInfoJson: Boolean = false,
         /** Pinned format vanished: retry with the best matching preset instead of failing forever. */
         val clearFormatId: Boolean = false,
+        /** Index into YoutubeClients.attempts (YouTube bot-check/PO-token fallback chain). */
+        val clientIndex: Int = 0,
+        /** Generic-site 403 retry with browser user-agent + referer headers. */
+        val browserHeaders: Boolean = false,
     )
 
     private class Stopped : RuntimeException()
@@ -79,6 +83,23 @@ internal class DownloadRunner(private val engine: MediaEngine) {
                 engine.progress(id, ProgressParser.Snapshot(0f, null, null, null, null, "That quality is gone — using the closest match", false))
                 continue
             }
+            // YouTube bot-check / PO-token / 403 / no-formats: walk the player-client chain
+            // (visionos, android_vr, web_embedded, ...) before failing or asking for cookies.
+            val nextClient = if (youtube) YoutubeClients.next(attempt.clientIndex, outcome) else null
+            if (nextClient != null) {
+                Log.i(TAG, "${id.take(8)} client ${YoutubeClients.attempts[attempt.clientIndex] ?: "default"} blocked, trying ${YoutubeClients.attempts[nextClient]}")
+                attempt = attempt.copy(clientIndex = nextClient, useInfoJson = false)
+                engine.progress(id, ProgressParser.Snapshot(0f, null, null, null, null, "YouTube blocked that player — trying another", false))
+                continue
+            }
+            if (!youtube && !attempt.browserHeaders &&
+                (outcome.contains("403") || outcome.contains("forbidden", true))
+            ) {
+                Log.i(TAG, "${id.take(8)} 403, retrying with browser headers")
+                attempt = attempt.copy(browserHeaders = true, useInfoJson = false)
+                engine.progress(id, ProgressParser.Snapshot(0f, null, null, null, null, "Site refused — retrying as a browser", false))
+                continue
+            }
             // ANY aria2c failure gets one native attempt first (TLS/CA/signed-URL failures included).
             if (attempt.aria2c) {
                 Log.i(TAG, "${id.take(8)} retrying with the standard downloader")
@@ -115,6 +136,8 @@ internal class DownloadRunner(private val engine: MediaEngine) {
                 ),
             )
             addAll(ArgsPolicy.pacing(youtube))
+            if (youtube && infoJson == null) addAll(ArgsPolicy.youtubeClient(YoutubeClients.attempts[attempt.clientIndex]))
+            if (attempt.browserHeaders) addAll(ArgsPolicy.browserFallback(record.job.url))
             addAll(ArgsPolicy.reliability(settings.fragments))
             if (attempt.aria2c) addAll(ArgsPolicy.aria2c(engine.engineTools.caCertificate(), connections = 4))
             if (engine.cookiesFile.isFile) add(Arg("--cookies", engine.cookiesFile.absolutePath))

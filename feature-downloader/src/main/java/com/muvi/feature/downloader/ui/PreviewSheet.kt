@@ -88,7 +88,7 @@ fun PreviewSheet(
         when (state) {
             PreviewState.None -> Unit
             is PreviewState.Inspecting -> Loading(state.phase)
-            is PreviewState.Failed -> Failure(state.message, state.detail)
+            is PreviewState.Failed -> Failure(engine, state.message, state.detail, state.url, onQueued)
             is PreviewState.Ready -> when (val result = state.result) {
                 is InspectResult.Media -> {
                     val media = result.media
@@ -113,7 +113,7 @@ private fun Loading(text: String) {
 }
 
 @Composable
-private fun Failure(message: String, detail: String? = null) {
+private fun Failure(engine: MediaEngine, message: String, detail: String? = null, url: String? = null, onQueued: () -> Unit = {}) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 32.dp)) {
         Text("Couldn't read this link", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -134,6 +134,22 @@ private fun Failure(message: String, detail: String? = null) {
             androidx.compose.material3.OutlinedButton(
                 onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(detail)) },
             ) { Text("Copy error details") }
+        }
+        if (!url.isNullOrBlank()) {
+            Spacer(Modifier.height(14.dp))
+            // Inspection is a preview, never a gate: many links download fine even when the
+            // preview read fails, so always offer the direct download.
+            Button(
+                onClick = {
+                    runCatching { engine.enqueueLink(url) }
+                    onQueued()
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) {
+                Icon(Icons.Filled.Download, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Download anyway")
+            }
         }
     }
 }

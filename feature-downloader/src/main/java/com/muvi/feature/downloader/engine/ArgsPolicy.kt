@@ -210,5 +210,45 @@ object ArgsPolicy {
 
     fun cookies(file: File): List<Arg> = listOf(Arg("--cookies", file.absolutePath))
 
+    /** Pins one YouTube player client; null keeps yt-dlp's own default client selection. */
+    fun youtubeClient(client: String?): List<Arg> =
+        if (client == null) emptyList()
+        else listOf(Arg("--extractor-args", "youtube:player_client=$client"))
+
     fun engineCache(dir: File): List<Arg> = listOf(Arg("--cache-dir", dir.absolutePath))
+
+    /**
+     * Retry headers for generic/CDN sites that 403 the engine's default client: a current
+     * Android Chrome user-agent plus the page origin as Referer. (True TLS impersonation needs
+     * curl_cffi, which youtubedl-android's Python does not bundle — headers are the on-device
+     * fallback; sites that still refuse need cookies.)
+     */
+    fun browserFallback(url: String): List<Arg> {
+        val host = Providers.host(url)
+        return listOf(
+            Arg("--user-agent", "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"),
+            Arg("--add-header", "Referer:https://$host/"),
+        )
+    }
+}
+
+/**
+ * YouTube player-client fallback chain. The default clients increasingly hit bot checks / PO-token
+ * (SABR) walls on some networks; other clients (visionos, android_vr, web_embedded) currently do
+ * not require a PO token, so a bot-check failure is retried across clients before the user is told
+ * to add cookies. A PO-token provider (bgutil) needs a Node/server sidecar and is not feasible
+ * on-device, so this chain + optional cookies is the honest on-device strategy. Unknown client
+ * names on an older engine fail fast and the chain moves on.
+ */
+object YoutubeClients {
+    /** Attempt order: engine default first, then PO-token-free / alternate clients. */
+    val attempts: List<String?> = listOf(null, "visionos", "android_vr", "web_embedded", "mweb", "web_safari")
+
+    /** True when another player client might succeed where this attempt failed. */
+    fun shouldFallback(raw: String?): Boolean = ErrorMessages.clientFallbackWorthy(raw)
+
+    /** Next attempt index after [index] for this failure, or null when the chain is exhausted. */
+    fun next(index: Int, raw: String?): Int? =
+        if (index + 1 < attempts.size && shouldFallback(raw)) index + 1 else null
 }

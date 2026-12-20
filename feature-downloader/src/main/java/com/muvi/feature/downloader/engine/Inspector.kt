@@ -71,13 +71,13 @@ class Inspector(private val engine: MediaEngine) {
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
         onPhase?.invoke("Reading link as video…")
-        try { inspectMedia(url, session, timeoutMs) } catch (mediaError: Exception) { throw moreInformative(error, mediaError) }
+        try { inspectMedia(url, session, timeoutMs, onPhase) } catch (mediaError: Exception) { throw moreInformative(error, mediaError) }
     }
 
     private fun inspectMediaFirst(
         url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)?,
     ): InspectResult = try {
-        inspectMedia(url, session, timeoutMs)
+        inspectMedia(url, session, timeoutMs, onPhase)
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
         if (error.message?.contains("cancelled", true) == true) throw error
@@ -102,10 +102,47 @@ class Inspector(private val engine: MediaEngine) {
         return if (score(second) > score(first)) second else first
     }
 
-    private fun inspectMedia(url: String, session: String, timeoutMs: Long): InspectResult {
-        val request = request(url).apply {
+    private fun inspectMedia(
+        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)? = null,
+    ): InspectResult {
+        // YouTube: on bot-check / PO-token / 403 / no-formats, walk the player-client chain
+        // before surfacing an error (cookies are the last resort, not the first).
+        val youtube = Providers.isYouTubeHost(url)
+        val clients = if (youtube) YoutubeClients.attempts else listOf<String?>(null)
+        val deadline = System.currentTimeMillis() + timeoutMs + CLIENT_FALLBACK_BUDGET_MS
+        var lastError: Exception? = null
+        for ((index, client) in clients.withIndex()) {
+            if (cancelled.contains(session)) throw IllegalStateException("Inspection cancelled. Ready items are kept.")
+            if (index > 0) onPhase?.invoke("YouTube blocked that player — trying another…")
+            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(15_000L)
+            val attemptTimeout = if (index == 0) timeoutMs else minOf(CLIENT_ATTEMPT_MS, remaining)
+            try {
+                val result = inspectMediaOnce(url, session, attemptTimeout, client)
+                val media = (result as? InspectResult.Media)?.media
+                if (youtube && media != null && media.video.isEmpty() && media.audio.isEmpty() &&
+                    index + 1 < clients.size
+                ) {
+                    // Extraction "succeeded" but this client returned no usable formats (SABR/DRM).
+                    lastError = IllegalStateException("No downloadable formats found for this video.")
+                    continue
+                }
+                return result
+            } catch (error: Exception) {
+                lastError = error
+                if (cancelled.contains(session)) throw error
+                if (!youtube || YoutubeClients.next(index, error.message) == null) throw error
+                android.util.Log.i("MuviInspect", "client ${client ?: "default"} failed, falling back: ${error.message?.take(140)}")
+            }
+        }
+        throw lastError ?: IllegalStateException("This link didn't return any media.")
+    }
+
+    private fun inspectMediaOnce(url: String, session: String, timeoutMs: Long, client: String?): InspectResult {
+        val request = request(url, client).apply {
             addOption("--dump-single-json")
-            addOption("--no-playlist")
+            // Playlist/collection links (incl. watch?v=...&list=...) list the whole playlist so
+            // every entry can be queued; single videos stay single.
+            if (Providers.isCollectionUrl(url)) addOption("--yes-playlist") else addOption("--no-playlist")
             addOption("--flat-playlist")
             addOption("--playlist-end", "1")
         }
@@ -135,7 +172,8 @@ class Inspector(private val engine: MediaEngine) {
 
     fun cachedPost(url: String): GalleryRead.Post? = engine.photoCache[url]
 
-    private fun request(url: String): YoutubeDLRequest = YoutubeDLRequest(url).apply {
+    private fun request(url: String, client: String? = null): YoutubeDLRequest = YoutubeDLRequest(url).apply {
+        ArgsPolicy.youtubeClient(client).forEach { arg -> arg.value?.let { addOption(arg.name, it) } }
         addOption("--ignore-config")
         // No --no-warnings: PO-token/SABR/client warnings are exactly the diagnosis we need.
         addOption("--socket-timeout", "20")
@@ -180,7 +218,13 @@ class Inspector(private val engine: MediaEngine) {
     private val timedOut: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Streams a collection's entries; the callback runs on this thread as the engine prints them. */
-    fun discover(input: String, session: String, start: Int, end: Int, onEntry: (PlaylistEntry) -> Unit): PlaylistDiscovery {
+    fun discover(input: String, session: String, start: Int, end: Int, onEntry: (PlaylistEntry) -> Unit): PlaylistDiscovery =
+        discoverWithClient(input, session, start, end, onEntry, clientIndex = 0)
+
+    private fun discoverWithClient(
+        input: String, session: String, start: Int, end: Int,
+        onEntry: (PlaylistEntry) -> Unit, clientIndex: Int,
+    ): PlaylistDiscovery {
         val url = Providers.validateUrl(input)
         require(start >= 1 && end >= start && end - start < 1000) { "Choose a valid playlist range." }
         val entries = LinkedHashMap<String, PlaylistEntry>()
@@ -190,7 +234,7 @@ class Inspector(private val engine: MediaEngine) {
         var state = "completed"
         var error: String? = null
 
-        val request = request(url).apply {
+        val request = request(url, if (Providers.isYouTubeHost(url)) YoutubeClients.attempts[clientIndex] else null).apply {
             addOption("--flat-playlist")
             addOption("--lazy-playlist")
             addOption("--dump-json")
@@ -232,6 +276,12 @@ class Inspector(private val engine: MediaEngine) {
             else if (state == "cancelled") "Loading cancelled. Loaded items are kept."
             else ErrorMessages.friendly(message)
         }
+        // YouTube blocked this client while listing the playlist: try the next player client.
+        if (entries.isEmpty() && state == "failed" && Providers.isYouTubeHost(url) &&
+            YoutubeClients.next(clientIndex, error) != null && !cancelled.contains(session)
+        ) {
+            return discoverWithClient(input, session, start, end, onEntry, clientIndex + 1)
+        }
         val all = entries.values.sortedBy { it.position }
         if (all.isEmpty() && state == "completed") { state = "failed"; error = "No downloadable items were found in this collection." }
         return PlaylistDiscovery(session, url, title, all, state, error, truncated)
@@ -253,6 +303,9 @@ class Inspector(private val engine: MediaEngine) {
         const val CACHE_MS = 10 * 60_000L
         const val INSPECT_TIMEOUT_MS = 90_000L
         const val PAGE_DEADLINE_MS = 90_000L
+        /** Per fallback-client inspect budget; bot checks fail fast, successes need challenge time. */
+        const val CLIENT_ATTEMPT_MS = 60_000L
+        const val CLIENT_FALLBACK_BUDGET_MS = 240_000L
         const val GALLERY_INSPECT_SECONDS = 45L
     }
 }

@@ -104,7 +104,7 @@ sealed interface PreviewState {
     data object None : PreviewState
     data class Inspecting(val phase: String = "Reading link…") : PreviewState
     data class Ready(val result: InspectResult) : PreviewState
-    data class Failed(val message: String, val detail: String? = null) : PreviewState
+    data class Failed(val message: String, val detail: String? = null, val url: String? = null) : PreviewState
 }
 
 /**
@@ -186,6 +186,7 @@ fun DownloadsScreen(
                     PreviewState.Failed(
                         ErrorMessages.friendly(it.message),
                         ErrorMessages.detail(it.message).takeIf { detail -> detail.isNotBlank() },
+                        url = text,
                     )
                 },
             )
