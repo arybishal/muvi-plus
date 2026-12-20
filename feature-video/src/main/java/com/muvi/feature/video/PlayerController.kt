@@ -200,9 +200,11 @@ internal class PlayerController(
     private var inBackground = false
     private var lastProgressSaveAt = 0L
     private var pendingSidecar: File? = null
-    /** Item id already retried with software decoding after a hardware-decode error. */
-    private var softwareFallbackFor: String? = null
+    /** Recovery stage for the current item: 0 normal, 1 software, 2 cache-copy file. */
+    private var playbackAttempt = 0
+    private var attemptItemId: String? = null
     private var currentSoftwareDecode = false
+    private var cacheCopyJob: Job? = null
     private var pendingTrackRestore: Pair<Int, Int>? = null
     private var released = false
 
@@ -335,9 +337,15 @@ internal class PlayerController(
         }
     }
 
-    private fun openMedia(video: VideoItem, startPosMs: Long, autoplay: Boolean, softwareDecode: Boolean = false) {
+    private fun openMedia(
+        video: VideoItem,
+        startPosMs: Long,
+        autoplay: Boolean,
+        softwareDecode: Boolean = false,
+        localFile: File? = null,
+    ) {
         currentSoftwareDecode = softwareDecode
-        if (!softwareDecode) softwareFallbackFor = null
+        if (attemptItemId != video.id) { attemptItemId = video.id; playbackAttempt = 0 }
         val uri = Uri.parse(video.uri)
         if (uri.scheme == "content") {
             runCatching {
@@ -346,17 +354,33 @@ internal class PlayerController(
                 )
             }
         }
-        // The engine has no content:// resolver, so hand it the file
-        // descriptor behind the MediaStore / picker URI when there is one.
-        val descriptor = if (uri.scheme == "content") {
+        // Prefer a real, seekable file path. Downloaded/merged MP4s keep their
+        // moov index at the end; through a MediaStore descriptor (FUSE/pipe,
+        // not reliably seekable) the engine cannot reach it and errors out,
+        // while camera/progressive files (index first) play fine that way.
+        val realFile = localFile?.takeIf { it.isFile && it.length() > 0L }
+            ?: if (uri.scheme == "content") {
+                queryDataPath(uri)?.let(::File)?.takeIf { it.isFile && it.canRead() && it.length() > 0L }
+            } else if (uri.scheme == "file") {
+                uri.path?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+            } else {
+                null
+            }
+        val descriptor = if (realFile == null && uri.scheme == "content") {
             runCatching { appContext.contentResolver.openFileDescriptor(uri, "r") }.getOrNull()
         } else {
             null
         }
-        val media = if (descriptor != null) {
-            Media(libVlc, descriptor.fileDescriptor)
-        } else {
-            Media(libVlc, uri)
+        android.util.Log.i(
+            "MuviPlayer",
+            "open attempt=$playbackAttempt sw=$softwareDecode uri=${video.uri} " +
+                "realFile=${realFile?.absolutePath} size=${realFile?.length()} " +
+                "fd=${descriptor != null} fdSize=${runCatching { descriptor?.statSize }.getOrNull()}",
+        )
+        val media = when {
+            realFile != null -> Media(libVlc, Uri.fromFile(realFile))
+            descriptor != null -> Media(libVlc, descriptor.fileDescriptor)
+            else -> Media(libVlc, uri)
         }
         // Hardware first; software retry (see EncounteredError) for codecs the phone's HW
         // decoder rejects (AV1/VP9-in-MP4 downloads black-screened instead of playing).
@@ -372,7 +396,7 @@ internal class PlayerController(
         // Sidecar subtitles: file:// media is covered by auto-detection, but
         // descriptor-backed content:// media has no path to scan, so look for
         // a sibling .srt/.ass/.vtt ourselves and add it as a slave.
-        pendingSidecar = if (descriptor != null) findSidecarSubtitle(uri) else null
+        pendingSidecar = if (realFile == null && descriptor != null) findSidecarSubtitle(uri) else null
 
         runCatching { openDescriptor?.close() }
         openDescriptor = descriptor
@@ -392,6 +416,56 @@ internal class PlayerController(
         updateMediaSession()
         if (inBackground && backgroundPlay) showNotification()
     }
+
+    /**
+     * Last-resort recovery: stream the content into app cache and play that
+     * real seekable file. Removes descriptor seekability, MediaStore path
+     * and special-character filename variables in one step.
+     */
+    private fun copyToCacheAndPlay(video: VideoItem) {
+        cacheCopyJob?.cancel()
+        toast("Preparing this file for playback...")
+        cacheCopyJob = viewModelScope.launch(Dispatchers.IO) {
+            val uri = Uri.parse(video.uri)
+            val ext = (queryDisplayName(uri) ?: video.title)
+                .substringAfterLast('.', "mp4").lowercase()
+                .filter { it.isLetterOrDigit() }.take(5).ifBlank { "mp4" }
+            val dir = File(appContext.cacheDir, "playback").apply { mkdirs() }
+            val target = File(dir, "muvi-${video.id.hashCode().toUInt()}.$ext")
+            val expected = querySize(uri)
+            val copied = runCatching {
+                if (target.isFile && target.length() > 0L &&
+                    (expected <= 0L || target.length() == expected)
+                ) {
+                    true
+                } else {
+                    val tmp = File(dir, target.name + ".part")
+                    appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    } ?: error("no input stream")
+                    if (tmp.length() <= 0L) error("empty copy")
+                    tmp.renameTo(target) || run { tmp.copyTo(target, overwrite = true); tmp.delete(); true }
+                }
+            }.getOrDefault(false)
+            android.util.Log.i("MuviPlayer", "cache copy ok=$copied size=${target.length()} expected=$expected")
+            mainHandler.post {
+                if (released || item?.id != video.id) return@post
+                if (copied) {
+                    openMedia(video, positionMs, autoplay = true, softwareDecode = true, localFile = target)
+                } else {
+                    isPlaying = false
+                    toast("This file could not be played (could not read the file)")
+                    updateMediaSession()
+                }
+            }
+        }
+    }
+
+    private fun querySize(uri: Uri): Long = runCatching {
+        appContext.contentResolver.query(
+            uri, arrayOf(OpenableColumns.SIZE), null, null, null
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getLong(0) else -1L } ?: -1L
+    }.getOrDefault(-1L)
 
     private fun findSidecarSubtitle(uri: Uri): File? {
         val path = queryDataPath(uri) ?: return null
@@ -575,6 +649,7 @@ internal class PlayerController(
     /** Re-attach if playback is running but the video output is gone. */
     private fun startWatchdog() {
         watchdogJob?.cancel()
+        cacheCopyJob?.cancel()
         watchdogJob = viewModelScope.launch {
             repeat(3) {
                 delay(1_100L)
@@ -1178,20 +1253,33 @@ internal class PlayerController(
                 MediaPlayer.Event.EndReached -> handleEndReached()
                 MediaPlayer.Event.EncounteredError -> {
                     val current = item
-                    if (current != null && !currentSoftwareDecode && softwareFallbackFor != current.id) {
-                        // HW decoder rejected this codec/container: retry once in software
-                        // instead of a dead black screen + toast.
-                        softwareFallbackFor = current.id
-                        android.util.Log.w("MuviPlayer", "HW decode error for ${current.title}; retrying software")
-                        openMedia(current, positionMs, autoplay = true, softwareDecode = true)
+                    val next = if (current != null && attemptItemId == current.id) {
+                        nextPlaybackAttempt(playbackAttempt)
                     } else {
-                        isPlaying = false
-                        val codec = stats.videoCodec.takeIf { it.isNotBlank() && it != "-" }
-                        toast(
-                            if (codec != null) "This file could not be played ($codec video)"
-                            else "This file could not be played",
-                        )
-                        updateMediaSession()
+                        null
+                    }
+                    android.util.Log.w(
+                        "MuviPlayer",
+                        "error attempt=$playbackAttempt next=$next title=${current?.title} uri=${current?.uri} codec=${stats.videoCodec}",
+                    )
+                    when {
+                        current != null && next == 1 -> {
+                            playbackAttempt = 1
+                            openMedia(current, positionMs, autoplay = true, softwareDecode = true)
+                        }
+                        current != null && next == 2 -> {
+                            playbackAttempt = 2
+                            copyToCacheAndPlay(current)
+                        }
+                        else -> {
+                            isPlaying = false
+                            val codec = stats.videoCodec.takeIf { it.isNotBlank() && it != "-" }
+                            toast(
+                                if (codec != null) "This file could not be played ($codec video)"
+                                else "This file could not be played",
+                            )
+                            updateMediaSession()
+                        }
                     }
                 }
             }

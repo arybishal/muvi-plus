@@ -133,4 +133,11 @@ class PlayerLogicTest {
         assertEquals("+1.50s", delayLabel(1_500L))
         assertEquals("-2.00s", delayLabel(-2_000L))
     }
+
+    @Test
+    fun `playback recovery stages advance then stop`() {
+        assertEquals(1, nextPlaybackAttempt(0))
+        assertEquals(2, nextPlaybackAttempt(1))
+        assertEquals(null, nextPlaybackAttempt(2))
+    }
 }

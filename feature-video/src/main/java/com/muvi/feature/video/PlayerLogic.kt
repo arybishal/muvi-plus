@@ -138,6 +138,15 @@ internal fun externalVideoTitle(uriString: String): String {
     return title.ifBlank { "Video" }
 }
 
+/**
+ * Playback recovery stages when the engine reports an error:
+ * 0 = normal (real path / fd, hardware decode), 1 = software decode,
+ * 2 = copy to app cache and play the real seekable file with software decode.
+ * Downloaded/merged MP4s can fail at 0/1 (moov at end over a non-seekable
+ * descriptor, special-char names); stage 2 removes both variables.
+ */
+internal fun nextPlaybackAttempt(current: Int): Int? = if (current < 2) current + 1 else null
+
 /** Signed delay label such as "+0.50s", "-250ms" or "No delay". */
 internal fun delayLabel(delayMs: Long): String = when {
     delayMs == 0L -> "No delay"

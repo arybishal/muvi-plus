@@ -65,10 +65,16 @@ object Providers {
     fun folder(url: String): String = safeName(name(url))
 
     private val illegal = Regex("[\\\\/:*?\"<>|\\p{Cntrl}]")
+    // Keep letters (any language), digits and a few punctuation marks only.
+    // Titles like "FULL MOVIE ... \u2714 #viral #..." produced names with
+    // checkmarks/hashtags that break URI/path handling in players and scanners.
+    private val unsafeSymbols = Regex("[^\\p{L}\\p{N} ._()\\[\\]&',+\\-]")
 
-    /** A file/folder name that is safe on every file system. */
+    /** A file/folder name that is safe on every file system and in URIs. */
     fun safeName(value: String, max: Int = 80): String =
-        value.replace(illegal, " ").replace(Regex("\\s+"), " ").trim().trim('.').take(max).ifBlank { "download" }
+        value.replace(illegal, " ").replace(unsafeSymbols, " ")
+            .replace(Regex("\\s+"), " ").trim().trim('.').take(max).trim().trim('.')
+            .ifBlank { "download" }
 
     /** Hosts whose posts are mostly images: the gallery engine reads them first. */
     fun isGalleryHost(url: String): Boolean = host(url) in setOf(

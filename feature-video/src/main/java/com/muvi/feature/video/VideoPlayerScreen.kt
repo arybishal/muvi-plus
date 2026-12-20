@@ -117,9 +117,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1074,38 +1072,26 @@ private fun PlayerOverlay(
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit
 ) {
-    // Full-opacity, theme-aware overlay colors (Bishal: black in light theme, white in dark).
-    // Previously TextPrimary (near-black in light theme) sat on a black scrim over video and
-    // looked dim/faded. Scrim flips with the theme so controls read over any frame.
-    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val overlayFg = if (darkTheme) Color.White else Color.Black
-    val scrimColor = if (darkTheme) Color.Black else Color.White
+    // No wide top/bottom gradient bands (Bishal asked to remove the light
+    // wash above/below the video). Controls are full-opacity white with a
+    // strong dark shadow, readable over any frame without a scrim.
+    val overlayFg = Color.White
+    val scrimColor = Color.Black
     val titleStyle = TextStyle(
         color = overlayFg,
         fontSize = 16.sp,
         fontWeight = FontWeight.SemiBold,
-        shadow = Shadow(color = scrimColor.copy(alpha = 0.6f), blurRadius = 6f)
+        shadow = Shadow(color = scrimColor.copy(alpha = 0.9f), blurRadius = 8f)
     )
     val timeStyle = TextStyle(
         color = overlayFg,
         fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         fontFeatureSettings = "tnum",
-        shadow = Shadow(color = scrimColor.copy(alpha = 0.6f), blurRadius = 4f)
+        shadow = Shadow(color = scrimColor.copy(alpha = 0.9f), blurRadius = 6f)
     )
     Box(modifier = Modifier.fillMaxSize()) {
-        // Top scrim + centred title + small back chevron.
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(110.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(scrimColor.copy(alpha = 0.72f), Color.Transparent)
-                    )
-                )
-        )
+        // Centred title + small back chevron (no scrim band).
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -1161,18 +1147,7 @@ private fun PlayerOverlay(
             }
         }
 
-        // Bottom scrim + seek row + icon row.
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(170.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.Transparent, scrimColor.copy(alpha = 0.78f))
-                    )
-                )
-        )
+        // Seek row + icon row (no scrim band).
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -1248,7 +1223,7 @@ private fun PlayerOverlay(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(scrimColor.copy(alpha = 0.35f))
+                        .background(scrimColor.copy(alpha = 0.25f))
                         .border(2.dp, overlayFg, CircleShape)
                         .clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center

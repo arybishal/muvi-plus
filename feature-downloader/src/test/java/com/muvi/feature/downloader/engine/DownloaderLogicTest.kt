@@ -68,6 +68,14 @@ class ArgsPolicyTest {
         assertEquals("res,vcodec:h264,acodec:aac,fps", sort)
     }
 
+    @Test fun mp4MergeUsesFaststart() {
+        val args = argsOf(FormatRequest.Video(maxHeight = 1080))
+        assertEquals(
+            "ffmpeg:-movflags +faststart",
+            args.first { it.name == "--postprocessor-args" }.value,
+        )
+    }
+
     @Test fun noFfmpegDegradesToProgressiveAndSkipsEmbeds() {
         val options = DownloadOptions(embedThumbnail = true, embedMetadata = true, embedChapters = true)
         val args = argsOf(FormatRequest.Video(maxHeight = 720), options, ffmpeg = false)
@@ -154,6 +162,10 @@ class CookiesTest {
             #HttpOnly_.youtube.com${'\t'}TRUE${'\t'}/${'\t'}TRUE${'\t'}1893456000${'\t'}HSID${'\t'}value
             garbage line
         """.trimIndent()
+        assertEquals(
+            "FULL MOVIE DEKHNA KA LIYA RABTA KAREN viral",
+            Providers.safeName("FULL MOVIE DEKHNA KA LIYA RABTA KAREN \u2714 #viral #...")
+        )
         assertEquals(2, Providers.countValidCookies(text))
         assertEquals(0, Providers.countValidCookies("hello world"))
     }

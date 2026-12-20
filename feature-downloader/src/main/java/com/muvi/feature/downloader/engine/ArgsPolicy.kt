@@ -104,7 +104,14 @@ object ArgsPolicy {
         when (request) {
             is FormatRequest.Video -> {
                 add(Arg("--format", videoSelector(request, ffmpegAvailable, clearFormatId)))
-                if (ffmpegAvailable) add(Arg("--merge-output-format", request.container))
+                if (ffmpegAvailable) {
+                    add(Arg("--merge-output-format", request.container))
+                    // moov atom first: merged MP4s otherwise put the index at the end,
+                    // which players reading through a non-seekable descriptor cannot open.
+                    if (request.container == "mp4") {
+                        add(Arg("--postprocessor-args", "ffmpeg:-movflags +faststart"))
+                    }
+                }
                 // Resolution first, then codec: at the same resolution H.264+AAC must beat a
                 // higher-fps VP9/AV1 (phone evidence: AV1/VP9-in-MP4 downloads black-screened
                 // the player while H.264 files played). fps only breaks ties within a codec.
