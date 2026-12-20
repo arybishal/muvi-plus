@@ -105,10 +105,11 @@ object ArgsPolicy {
             is FormatRequest.Video -> {
                 add(Arg("--format", videoSelector(request, ffmpegAvailable, clearFormatId)))
                 if (ffmpegAvailable) add(Arg("--merge-output-format", request.container))
-                // Resolution/fps first: codec preference must never pick a low-res H.264 over a
-                // high-res VP9/AV1. Within the same resolution, H.264/AAC decode most reliably.
+                // Resolution first, then codec: at the same resolution H.264+AAC must beat a
+                // higher-fps VP9/AV1 (phone evidence: AV1/VP9-in-MP4 downloads black-screened
+                // the player while H.264 files played). fps only breaks ties within a codec.
                 val codec = if (request.codec == "auto") "h264" else request.codec
-                add(Arg("--format-sort", "res,fps,vcodec:$codec,acodec:aac"))
+                add(Arg("--format-sort", "res,vcodec:$codec,acodec:aac,fps"))
             }
             is FormatRequest.Audio -> {
                 // Audio-only selector: never download the full video just to extract its audio.
@@ -234,21 +235,43 @@ object ArgsPolicy {
 }
 
 /**
- * YouTube player-client fallback chain. The default clients increasingly hit bot checks / PO-token
- * (SABR) walls on some networks; other clients (visionos, android_vr, web_embedded) currently do
- * not require a PO token, so a bot-check failure is retried across clients before the user is told
- * to add cookies. A PO-token provider (bgutil) needs a Node/server sidecar and is not feasible
- * on-device, so this chain + optional cookies is the honest on-device strategy. Unknown client
- * names on an older engine fail fast and the chain moves on.
+ * YouTube player-client fallback chain. Evidence from Bishal's phone (v1.0.3, 2026-12-20): the
+ * engine-default clients get bot-checked ("Sign in to confirm you're not a bot") and only a
+ * fallback client succeeds, so starting with default made every inspect pay a failed attempt plus
+ * a scary "blocked" message before options appeared. PO-token-free clients that succeed go first
+ * (visionos, android_vr, web_embedded); the engine default is last, kept for networks where it
+ * works and gives the richest formats. The last client that succeeded is persisted (MediaEngine)
+ * and tried first next time via [ordered]. A PO-token provider (bgutil) needs a Node/server
+ * sidecar and is not feasible on-device, so this chain + optional cookies is the honest
+ * on-device strategy. Unknown client names on an older engine fail fast and the chain moves on.
  */
 object YoutubeClients {
-    /** Attempt order: engine default first, then PO-token-free / alternate clients. */
-    val attempts: List<String?> = listOf(null, "visionos", "android_vr", "web_embedded", "mweb", "web_safari")
+    /** Attempt order: PO-token-free clients first, engine default (null) last. */
+    val attempts: List<String?> = listOf("visionos", "android_vr", "web_embedded", "mweb", "web_safari", null)
+
+    /** Persisted name for the engine-default client (null in the chain). */
+    const val DEFAULT_NAME = "default"
+
+    fun name(client: String?): String = client ?: DEFAULT_NAME
+
+    /**
+     * Chain with the last successful client first. [preferred] is a persisted [name]; unknown or
+     * missing values keep the default order.
+     */
+    fun ordered(preferred: String?): List<String?> {
+        val first = when {
+            preferred == null -> return attempts
+            preferred == DEFAULT_NAME -> null
+            preferred in attempts -> preferred
+            else -> return attempts
+        }
+        return listOf(first) + attempts.filter { it != first }
+    }
 
     /** True when another player client might succeed where this attempt failed. */
     fun shouldFallback(raw: String?): Boolean = ErrorMessages.clientFallbackWorthy(raw)
 
-    /** Next attempt index after [index] for this failure, or null when the chain is exhausted. */
-    fun next(index: Int, raw: String?): Int? =
-        if (index + 1 < attempts.size && shouldFallback(raw)) index + 1 else null
+    /** Next attempt index after [index] in [chain] for this failure, or null when exhausted. */
+    fun next(index: Int, raw: String?, chain: List<String?> = attempts): Int? =
+        if (index + 1 < chain.size && shouldFallback(raw)) index + 1 else null
 }

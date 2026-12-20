@@ -119,6 +119,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1073,17 +1074,24 @@ private fun PlayerOverlay(
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit
 ) {
+    // Full-opacity, theme-aware overlay colors (Bishal: black in light theme, white in dark).
+    // Previously TextPrimary (near-black in light theme) sat on a black scrim over video and
+    // looked dim/faded. Scrim flips with the theme so controls read over any frame.
+    val darkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val overlayFg = if (darkTheme) Color.White else Color.Black
+    val scrimColor = if (darkTheme) Color.Black else Color.White
     val titleStyle = TextStyle(
-        color = MuviColors.TextPrimary,
+        color = overlayFg,
         fontSize = 16.sp,
-        fontWeight = FontWeight.Medium,
-        shadow = Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 6f)
+        fontWeight = FontWeight.SemiBold,
+        shadow = Shadow(color = scrimColor.copy(alpha = 0.6f), blurRadius = 6f)
     )
     val timeStyle = TextStyle(
-        color = MuviColors.TextPrimary,
+        color = overlayFg,
         fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
         fontFeatureSettings = "tnum",
-        shadow = Shadow(color = Color.Black.copy(alpha = 0.6f), blurRadius = 4f)
+        shadow = Shadow(color = scrimColor.copy(alpha = 0.6f), blurRadius = 4f)
     )
     Box(modifier = Modifier.fillMaxSize()) {
         // Top scrim + centred title + small back chevron.
@@ -1094,7 +1102,7 @@ private fun PlayerOverlay(
                 .height(110.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)
+                        listOf(scrimColor.copy(alpha = 0.72f), Color.Transparent)
                     )
                 )
         )
@@ -1116,7 +1124,7 @@ private fun PlayerOverlay(
                 Icon(
                     Icons.Filled.KeyboardArrowLeft,
                     contentDescription = "Back",
-                    tint = MuviColors.TextPrimary,
+                    tint = overlayFg,
                     modifier = Modifier.size(30.dp)
                 )
             }
@@ -1161,7 +1169,7 @@ private fun PlayerOverlay(
                 .height(170.dp)
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color.Transparent, Color.Black.copy(alpha = 0.65f))
+                        listOf(Color.Transparent, scrimColor.copy(alpha = 0.78f))
                     )
                 )
         )
@@ -1189,6 +1197,7 @@ private fun PlayerOverlay(
                     seekable = controller.seekable && controller.durationMs > 0L,
                     onSeek = onSeek,
                     onScrubbingChange = onScrubbingChange,
+                    trackColor = overlayFg,
                     modifier = Modifier.weight(1f)
                 )
                 Spacer(Modifier.width(12.dp))
@@ -1200,7 +1209,7 @@ private fun PlayerOverlay(
             if (controller.durationMs > 0L && !controller.seekable) {
                 Text(
                     "This file has no seek index, so the bar can't jump through it.",
-                    color = MuviColors.TextSecondary,
+                    color = overlayFg,
                     style = MaterialTheme.typography.labelSmall,
                     modifier = Modifier.padding(top = 2.dp)
                 )
@@ -1216,18 +1225,20 @@ private fun PlayerOverlay(
                         Icons.Outlined.ClosedCaption
                     },
                     description = "Subtitles",
-                    tint = if (subtitlesOn) MuviOrange else Color.White,
+                    tint = if (subtitlesOn) MuviOrange else overlayFg,
                     onClick = onSubtitles
                 )
                 OverlayIconButton(
                     icon = Icons.Outlined.AspectRatio,
                     description = "Aspect ratio: ${controller.aspect.label}",
+                    tint = overlayFg,
                     onClick = onCycleAspect
                 )
                 if (controller.queue.size > 1) {
                     OverlayIconButton(
                         icon = Icons.Filled.SkipPrevious,
                         description = "Previous video",
+                        tint = overlayFg,
                         onClick = onPrevious
                     )
                 }
@@ -1237,15 +1248,15 @@ private fun PlayerOverlay(
                     modifier = Modifier
                         .size(58.dp)
                         .clip(CircleShape)
-                        .background(Color.Black.copy(alpha = 0.25f))
-                        .border(2.dp, Color.White.copy(alpha = 0.9f), CircleShape)
+                        .background(scrimColor.copy(alpha = 0.35f))
+                        .border(2.dp, overlayFg, CircleShape)
                         .clickable(onClick = onTogglePlay),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         if (controller.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                         contentDescription = if (controller.isPlaying) "Pause" else "Play",
-                        tint = MuviColors.TextPrimary,
+                        tint = overlayFg,
                         modifier = Modifier.size(30.dp)
                     )
                 }
@@ -1254,17 +1265,20 @@ private fun PlayerOverlay(
                     OverlayIconButton(
                         icon = Icons.Filled.SkipNext,
                         description = "Next video",
+                        tint = overlayFg,
                         onClick = onNext
                     )
                 }
                 OverlayIconButton(
                     icon = Icons.Outlined.PictureInPictureAlt,
                     description = "Picture in picture",
+                    tint = overlayFg,
                     onClick = onPip
                 )
                 OverlayIconButton(
                     icon = Icons.Filled.MoreVert,
                     description = "More options",
+                    tint = overlayFg,
                     onClick = onOverflow
                 )
             }
@@ -1303,6 +1317,7 @@ private fun PlayerSeekBar(
     seekable: Boolean,
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
+    trackColor: Color = Color.White,
     modifier: Modifier = Modifier
 ) {
     var scrubFraction by remember { mutableStateOf<Float?>(null) }
@@ -1355,7 +1370,7 @@ private fun PlayerSeekBar(
                 .fillMaxWidth()
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.30f))
+                .background(trackColor.copy(alpha = 0.45f))
         )
         // Buffered segment (lighter)
         Box(
@@ -1363,7 +1378,7 @@ private fun PlayerSeekBar(
                 .fillMaxWidth(bufferedFraction.coerceIn(0f, 1f))
                 .height(3.dp)
                 .clip(CircleShape)
-                .background(MuviColors.TextSecondary)
+                .background(trackColor.copy(alpha = 0.75f))
         )
         // Played segment
         Box(
@@ -1380,7 +1395,7 @@ private fun PlayerSeekBar(
                 .size(14.dp)
                 .clip(CircleShape)
                 .background(MuviOrange)
-                .border(2.dp, Color.White, CircleShape)
+                .border(2.dp, trackColor, CircleShape)
         )
         // Scrub time bubble
         scrubFraction?.let { fraction ->
@@ -1397,7 +1412,7 @@ private fun PlayerSeekBar(
             ) {
                 Text(
                     formatPlayerTime((fraction * durationMs).toLong()),
-                    color = MuviColors.TextPrimary,
+                    color = Color.White,
                     style = TextStyle(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,

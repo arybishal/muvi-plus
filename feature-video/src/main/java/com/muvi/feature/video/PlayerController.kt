@@ -200,6 +200,9 @@ internal class PlayerController(
     private var inBackground = false
     private var lastProgressSaveAt = 0L
     private var pendingSidecar: File? = null
+    /** Item id already retried with software decoding after a hardware-decode error. */
+    private var softwareFallbackFor: String? = null
+    private var currentSoftwareDecode = false
     private var pendingTrackRestore: Pair<Int, Int>? = null
     private var released = false
 
@@ -332,7 +335,9 @@ internal class PlayerController(
         }
     }
 
-    private fun openMedia(video: VideoItem, startPosMs: Long, autoplay: Boolean) {
+    private fun openMedia(video: VideoItem, startPosMs: Long, autoplay: Boolean, softwareDecode: Boolean = false) {
+        currentSoftwareDecode = softwareDecode
+        if (!softwareDecode) softwareFallbackFor = null
         val uri = Uri.parse(video.uri)
         if (uri.scheme == "content") {
             runCatching {
@@ -353,7 +358,10 @@ internal class PlayerController(
         } else {
             Media(libVlc, uri)
         }
-        media.setHWDecoderEnabled(true, false)
+        // Hardware first; software retry (see EncounteredError) for codecs the phone's HW
+        // decoder rejects (AV1/VP9-in-MP4 downloads black-screened instead of playing).
+        media.setHWDecoderEnabled(!softwareDecode, false)
+        if (softwareDecode) media.addOption(":codec=avcodec")
         if (startPosMs > 0L) media.addOption(":start-time=${startPosMs / 1000.0}")
         if (!autoplay) media.addOption(":start-paused")
         media.addOption(":sub-autodetect-file=1")
@@ -802,7 +810,7 @@ internal class PlayerController(
         val current = item ?: return
         val wasPlaying = player.isPlaying
         pendingTrackRestore = player.audioTrack to player.spuTrack
-        openMedia(current, positionMs, autoplay = wasPlaying)
+        openMedia(current, positionMs, autoplay = wasPlaying, softwareDecode = currentSoftwareDecode)
         player.rate = speed
         player.setSpuDelay(spuDelayMs * 1000L)
         player.setAudioDelay(audioDelayMs * 1000L)
@@ -1169,9 +1177,22 @@ internal class PlayerController(
                 }
                 MediaPlayer.Event.EndReached -> handleEndReached()
                 MediaPlayer.Event.EncounteredError -> {
-                    isPlaying = false
-                    toast("This file could not be played")
-                    updateMediaSession()
+                    val current = item
+                    if (current != null && !currentSoftwareDecode && softwareFallbackFor != current.id) {
+                        // HW decoder rejected this codec/container: retry once in software
+                        // instead of a dead black screen + toast.
+                        softwareFallbackFor = current.id
+                        android.util.Log.w("MuviPlayer", "HW decode error for ${current.title}; retrying software")
+                        openMedia(current, positionMs, autoplay = true, softwareDecode = true)
+                    } else {
+                        isPlaying = false
+                        val codec = stats.videoCodec.takeIf { it.isNotBlank() && it != "-" }
+                        toast(
+                            if (codec != null) "This file could not be played ($codec video)"
+                            else "This file could not be played",
+                        )
+                        updateMediaSession()
+                    }
                 }
             }
         }

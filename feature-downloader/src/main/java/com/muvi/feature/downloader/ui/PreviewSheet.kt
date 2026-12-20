@@ -83,12 +83,13 @@ fun PreviewSheet(
     state: PreviewState,
     onDismiss: () -> Unit,
     onQueued: () -> Unit,
+    onRetry: () -> Unit = {},
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         when (state) {
             PreviewState.None -> Unit
-            is PreviewState.Inspecting -> Loading(state.phase)
-            is PreviewState.Failed -> Failure(engine, state.message, state.detail, state.url, onQueued)
+            is PreviewState.Inspecting -> Loading(state.phase, onCancel = onDismiss)
+            is PreviewState.Failed -> Failure(engine, state.message, state.detail, state.url, onQueued, onRetry)
             is PreviewState.Ready -> when (val result = state.result) {
                 is InspectResult.Media -> {
                     val media = result.media
@@ -101,7 +102,7 @@ fun PreviewSheet(
 }
 
 @Composable
-private fun Loading(text: String) {
+private fun Loading(text: String, onCancel: () -> Unit = {}) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -109,11 +110,14 @@ private fun Loading(text: String) {
         CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.height(12.dp))
         Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(16.dp))
+        // Never trap the user on a spinner: cancelling stops the inspection work too.
+        androidx.compose.material3.OutlinedButton(onClick = onCancel) { Text("Cancel") }
     }
 }
 
 @Composable
-private fun Failure(engine: MediaEngine, message: String, detail: String? = null, url: String? = null, onQueued: () -> Unit = {}) {
+private fun Failure(engine: MediaEngine, message: String, detail: String? = null, url: String? = null, onQueued: () -> Unit = {}, onRetry: () -> Unit = {}) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 32.dp)) {
         Text("Couldn't read this link", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
@@ -150,6 +154,11 @@ private fun Failure(engine: MediaEngine, message: String, detail: String? = null
                 Spacer(Modifier.width(8.dp))
                 Text("Download anyway")
             }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.material3.OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("Retry reading link") }
         }
     }
 }

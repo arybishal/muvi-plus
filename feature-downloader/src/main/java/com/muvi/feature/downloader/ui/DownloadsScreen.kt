@@ -87,6 +87,8 @@ import com.muvi.feature.downloader.engine.JobStatus
 import com.muvi.feature.downloader.engine.MediaEngine
 import com.muvi.feature.downloader.engine.Providers
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job as CoroutineJob
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -94,6 +96,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+
+/** Sheet-level hard deadline: engine budget (120 s) plus slack for engine warm-up. */
+private const val INSPECT_UI_TIMEOUT_MS = 150_000L
 
 private enum class DownloadFilter(val label: String) {
     ALL("All"), ACTIVE("Active"), FINISHED("Complete"), FAILED("Failed"),
@@ -134,6 +139,7 @@ fun DownloadsScreen(
     var preview by remember { mutableStateOf<PreviewState>(PreviewState.None) }
     var reviewOpen by remember { mutableStateOf(false) }
     var inspectSession by remember { mutableStateOf<String?>(null) }
+    var inspectJob by remember { mutableStateOf<CoroutineJob?>(null) }
 
     // Contextual notification permission: asked when the user starts their first download flow,
     // not at app launch. Downloads proceed either way; the permission only affects notifications.
@@ -153,31 +159,44 @@ fun DownloadsScreen(
         val text = rawText.trim()
         if (text.isEmpty()) return
         ensureNotificationPermission()
+        inspectSession?.let { engine.cancelInspection(it) }
         val session = UUID.randomUUID().toString()
         inspectSession = session
         preview = PreviewState.Inspecting()
         reviewOpen = true
-        scope.launch {
-            // Slow-site reassurance while extraction (incl. JS challenge solving) runs.
+        inspectJob?.cancel()
+        inspectJob = scope.launch {
+            // Stage text with elapsed time, so a slow read visibly progresses instead of
+            // looking frozen; engine phase updates take precedence between ticks.
+            var enginePhase = "Reading link…"
+            val startedAt = System.currentTimeMillis()
             val phaseJob = launch {
-                delay(12_000)
-                if (preview is PreviewState.Inspecting) {
-                    preview = PreviewState.Inspecting("Still reading — this site is slow, hang on…")
-                }
-                delay(30_000)
-                if (preview is PreviewState.Inspecting) {
-                    preview = PreviewState.Inspecting("Almost there — large pages can take up to a minute…")
+                while (true) {
+                    delay(5_000)
+                    if (preview is PreviewState.Inspecting) {
+                        val seconds = (System.currentTimeMillis() - startedAt) / 1000
+                        preview = PreviewState.Inspecting("$enginePhase (${seconds}s)")
+                    }
                 }
             }
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    engine.inspect(text, session) { phase ->
-                        scope.launch {
-                            if (preview is PreviewState.Inspecting) preview = PreviewState.Inspecting(phase)
+            // Hard UI deadline above the engine's own budget: even if a native process ignores
+            // being destroyed, the sheet always lands on an error with Download anyway/Retry.
+            val timed = withTimeoutOrNull(INSPECT_UI_TIMEOUT_MS) {
+                withContext(Dispatchers.IO) {
+                    runCatching {
+                        engine.inspect(text, session) { phase ->
+                            enginePhase = phase
+                            scope.launch {
+                                if (preview is PreviewState.Inspecting) preview = PreviewState.Inspecting(phase)
+                            }
                         }
                     }
                 }
             }
+            if (timed == null) engine.cancelInspection(session)
+            val result = timed ?: Result.failure(
+                IllegalStateException("Reading this link timed out. Check your connection, then retry or download anyway."),
+            )
             phaseJob.cancel()
             if (inspectSession != session) return@launch
             preview = result.fold(
@@ -469,10 +488,16 @@ fun DownloadsScreen(
             settings = settings,
             state = preview,
             onDismiss = {
+                // Dismissing (or Cancel on the loading sheet) stops the inspection work.
                 inspectSession?.let { engine.cancelInspection(it) }
+                inspectJob?.cancel()
                 inspectSession = null
                 reviewOpen = false
                 preview = PreviewState.None
+            },
+            onRetry = {
+                val failedUrl = (preview as? PreviewState.Failed)?.url
+                if (!failedUrl.isNullOrBlank()) inspectLink(failedUrl)
             },
             onQueued = {
                 inspectSession = null

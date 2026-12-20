@@ -51,6 +51,14 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     private val queueFile = File(context.filesDir, "download-queue.json")
     private val settingsPrefs = context.getSharedPreferences("download-engine", Context.MODE_PRIVATE)
 
+    /**
+     * Last YouTube player client that succeeded (YoutubeClients.name), persisted so the next
+     * inspect/download tries it first instead of paying a bot-checked failed attempt.
+     */
+    internal var lastYoutubeClient: String?
+        get() = settingsPrefs.getString("youtube_client", null)
+        set(value) { settingsPrefs.edit().putString("youtube_client", value).apply() }
+
     private var records: List<Record> = emptyList()
     private val running = HashSet<String>()
     private val processes = HashMap<String, String>()

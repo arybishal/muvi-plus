@@ -60,10 +60,12 @@ class ArgsPolicyTest {
         assertEquals("137+bestaudio/137/bv*[height<=1080]+ba/b[height<=1080]/b", formatOf(args))
     }
 
-    @Test fun formatSortPrefersResolutionOverCodec() {
+    @Test fun formatSortPrefersH264AacAtSameResolution() {
+        // Phone evidence: AV1/VP9-in-MP4 downloads black-screened the player, H.264 played.
+        // Resolution still wins overall, but codec beats fps within a resolution.
         val sort = argsOf(FormatRequest.Video(maxHeight = 1080))
             .first { it.name == "--format-sort" }.value.orEmpty()
-        assertTrue(sort.startsWith("res,fps"))
+        assertEquals("res,vcodec:h264,acodec:aac,fps", sort)
     }
 
     @Test fun noFfmpegDegradesToProgressiveAndSkipsEmbeds() {
@@ -189,14 +191,30 @@ class EngineStateLogicTest {
 }
 
 class YoutubeClientsTest {
-    @Test fun chainStartsWithDefaultThenPoTokenFreeClients() {
-        assertNull(YoutubeClients.attempts.first())
-        assertEquals(listOf("visionos", "android_vr", "web_embedded"), YoutubeClients.attempts.drop(1).take(3))
+    @Test fun chainStartsWithPoTokenFreeClientsDefaultLast() {
+        // Phone evidence (v1.0.3): default is bot-checked, fallback succeeds — so the clients
+        // that work go first and default is only the last resort.
+        assertEquals(listOf("visionos", "android_vr", "web_embedded"), YoutubeClients.attempts.take(3))
+        assertNull(YoutubeClients.attempts.last())
         assertTrue(ArgsPolicy.youtubeClient(null).isEmpty())
         assertEquals(
             listOf(Arg("--extractor-args", "youtube:player_client=visionos")),
             ArgsPolicy.youtubeClient("visionos"),
         )
+    }
+
+    @Test fun lastSuccessfulClientGoesFirst() {
+        assertEquals("android_vr", YoutubeClients.ordered("android_vr").first())
+        assertEquals(YoutubeClients.attempts.size, YoutubeClients.ordered("android_vr").size)
+        assertNull(YoutubeClients.ordered(YoutubeClients.DEFAULT_NAME).first())
+        assertEquals(YoutubeClients.attempts, YoutubeClients.ordered(null))
+        assertEquals(YoutubeClients.attempts, YoutubeClients.ordered("no-such-client"))
+        assertEquals("default", YoutubeClients.name(null))
+        assertEquals("visionos", YoutubeClients.name("visionos"))
+        // Fallback still walks the reordered chain and stops at its end.
+        val chain = YoutubeClients.ordered("web_safari")
+        assertEquals(1, YoutubeClients.next(0, "Sign in to confirm you're not a bot", chain))
+        assertNull(YoutubeClients.next(chain.lastIndex, "Sign in to confirm you're not a bot", chain))
     }
 
     @Test fun botCheckAndSabRWorthClientFallback() {
@@ -221,5 +239,23 @@ class YoutubeClientsTest {
         assertFalse(scrubbed.contains("the engine"))
         // Local binary paths are still hidden.
         assertTrue(ErrorMessages.scrub("failed: /data/data/com.muvi.player/files/yt-dlp exited").contains("the engine"))
+    }
+}
+
+class InspectBudgetTest {
+    @Test fun attemptsAreCappedAndOverallIsBounded() {
+        assertEquals(60_000L, InspectBudget.attemptTimeout(0, InspectBudget.OVERALL_MS))
+        assertEquals(35_000L, InspectBudget.attemptTimeout(1, InspectBudget.OVERALL_MS))
+        // Remaining budget wins over the cap.
+        assertEquals(20_000L, InspectBudget.attemptTimeout(0, 20_000L))
+        assertEquals(20_000L, InspectBudget.attemptTimeout(3, 20_000L))
+        // Out of time: no new attempt, caller surfaces the timeout error sheet.
+        assertNull(InspectBudget.attemptTimeout(0, InspectBudget.MIN_ATTEMPT_MS - 1))
+        assertNull(InspectBudget.attemptTimeout(2, 0L))
+        assertNull(InspectBudget.attemptTimeout(2, -5_000L))
+        assertEquals(30_000L, InspectBudget.galleryTimeout(InspectBudget.OVERALL_MS))
+        assertNull(InspectBudget.galleryTimeout(1_000L))
+        // Worst case walk: caps sum inside the overall budget enforcement (deadline-checked).
+        assertTrue(InspectBudget.OVERALL_MS <= 120_000L)
     }
 }

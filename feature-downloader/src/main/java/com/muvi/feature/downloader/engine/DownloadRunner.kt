@@ -17,7 +17,9 @@ internal class DownloadRunner(private val engine: MediaEngine) {
         val useInfoJson: Boolean = false,
         /** Pinned format vanished: retry with the best matching preset instead of failing forever. */
         val clearFormatId: Boolean = false,
-        /** Index into YoutubeClients.attempts (YouTube bot-check/PO-token fallback chain). */
+        /** YouTube client chain for this job: last successful client first, then fallbacks. */
+        val clientChain: List<String?> = YoutubeClients.attempts,
+        /** Index into [clientChain] (YouTube bot-check/PO-token fallback chain). */
         val clientIndex: Int = 0,
         /** Generic-site 403 retry with browser user-agent + referer headers. */
         val browserHeaders: Boolean = false,
@@ -62,12 +64,20 @@ internal class DownloadRunner(private val engine: MediaEngine) {
         var attempt = Attempt(
             aria2c = settings.turbo && !youtube && engine.engineTools.aria2cAvailable,
             useInfoJson = engine.infoJsonFor(initial) != null,
+            clientChain = if (youtube) YoutubeClients.ordered(engine.lastYoutubeClient) else YoutubeClients.attempts,
         )
         var transient = 0
         while (true) {
             val record = engine.record(id) ?: throw Stopped()
             if (!record.job.status.active) throw Stopped()
-            val outcome = execute(record, template, attempt) ?: return
+            val outcome = execute(record, template, attempt)
+            if (outcome == null) {
+                // Remember the client that worked so the next link skips bot-checked attempts.
+                if (youtube && !attempt.useInfoJson) {
+                    engine.lastYoutubeClient = YoutubeClients.name(attempt.clientChain[attempt.clientIndex])
+                }
+                return
+            }
             if (engine.stopped(id) || !(engine.record(id)?.job?.status?.active ?: false)) return
             // Stale inspect extraction (expired signed URLs): re-extract normally once,
             // unless the site is throttling/bot-checking — then don't hammer it.
@@ -85,11 +95,12 @@ internal class DownloadRunner(private val engine: MediaEngine) {
             }
             // YouTube bot-check / PO-token / 403 / no-formats: walk the player-client chain
             // (visionos, android_vr, web_embedded, ...) before failing or asking for cookies.
-            val nextClient = if (youtube) YoutubeClients.next(attempt.clientIndex, outcome) else null
+            val nextClient = if (youtube) YoutubeClients.next(attempt.clientIndex, outcome, attempt.clientChain) else null
             if (nextClient != null) {
-                Log.i(TAG, "${id.take(8)} client ${YoutubeClients.attempts[attempt.clientIndex] ?: "default"} blocked, trying ${YoutubeClients.attempts[nextClient]}")
+                Log.i(TAG, "${id.take(8)} client ${YoutubeClients.name(attempt.clientChain[attempt.clientIndex])} blocked, trying ${YoutubeClients.name(attempt.clientChain[nextClient])}")
                 attempt = attempt.copy(clientIndex = nextClient, useInfoJson = false)
-                engine.progress(id, ProgressParser.Snapshot(0f, null, null, null, null, "YouTube blocked that player — trying another", false))
+                // Fallback is normal, not an alarm: calm progress copy.
+                engine.progress(id, ProgressParser.Snapshot(0f, null, null, null, null, "Preparing download…", false))
                 continue
             }
             if (!youtube && !attempt.browserHeaders &&
@@ -136,7 +147,7 @@ internal class DownloadRunner(private val engine: MediaEngine) {
                 ),
             )
             addAll(ArgsPolicy.pacing(youtube))
-            if (youtube && infoJson == null) addAll(ArgsPolicy.youtubeClient(YoutubeClients.attempts[attempt.clientIndex]))
+            if (youtube && infoJson == null) addAll(ArgsPolicy.youtubeClient(attempt.clientChain[attempt.clientIndex]))
             if (attempt.browserHeaders) addAll(ArgsPolicy.browserFallback(record.job.url))
             addAll(ArgsPolicy.reliability(settings.fragments))
             if (attempt.aria2c) addAll(ArgsPolicy.aria2c(engine.engineTools.caCertificate(), connections = 4))

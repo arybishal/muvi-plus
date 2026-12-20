@@ -7,6 +7,30 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
+/** Hard time budget for one link inspection: never an infinite spinner. Pure logic, unit-tested. */
+object InspectBudget {
+    /** Whole inspection (gallery + media + every client fallback) must finish within this. */
+    const val OVERALL_MS = 120_000L
+    /** First client attempt cap (JS challenge solving on a budget phone needs headroom). */
+    const val FIRST_ATTEMPT_MS = 60_000L
+    /** Each fallback client attempt cap. */
+    const val FALLBACK_ATTEMPT_MS = 35_000L
+    /** Photo/gallery read cap. */
+    const val GALLERY_MS = 30_000L
+    /** Below this much remaining time, starting another attempt is pointless. */
+    const val MIN_ATTEMPT_MS = 8_000L
+
+    /** Timeout for attempt [index] given [remainingMs] of overall budget; null = out of time. */
+    fun attemptTimeout(index: Int, remainingMs: Long): Long? {
+        if (remainingMs < MIN_ATTEMPT_MS) return null
+        val cap = if (index == 0) FIRST_ATTEMPT_MS else FALLBACK_ATTEMPT_MS
+        return minOf(cap, remainingMs)
+    }
+
+    fun galleryTimeout(remainingMs: Long): Long? =
+        if (remainingMs < MIN_ATTEMPT_MS) null else minOf(GALLERY_MS, remainingMs)
+}
+
 /**
  * Inspection and collection discovery. Single items are inspected once with `-J`; collections are
  * discovered with bounded flat pages streamed line by line. Every run inside this class is owned by a
@@ -31,8 +55,9 @@ class Inspector(private val engine: MediaEngine) {
 
     /**
      * Reads one link. [onPhase] reports human progress ("Preparing download engine…", "Reading link…")
-     * so a slow extraction never looks frozen. Default budget 90 s: current YouTube extraction does
-     * JS challenge solving that alone can take 10-16 s on a flagship, longer on a budget phone.
+     * so a slow extraction never looks frozen. Hard overall budget [InspectBudget.OVERALL_MS]
+     * across gallery + media + client fallbacks; every attempt is capped too, so the sheet can
+     * never spin forever — it ends in options, an error with Download anyway, or Cancel.
      */
     fun inspect(
         input: String,
@@ -47,9 +72,10 @@ class Inspector(private val engine: MediaEngine) {
         }
         onPhase?.invoke("Reading link…")
         val started = System.currentTimeMillis()
+        val deadline = started + timeoutMs
         val result = try {
-            if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, timeoutMs, onPhase)
-            else inspectMediaFirst(url, session, timeoutMs, onPhase)
+            if (Providers.isGalleryHost(url)) inspectGalleryFirst(url, session, deadline, onPhase)
+            else inspectMediaFirst(url, session, deadline, onPhase)
         } catch (error: Exception) {
             cancelled.remove(session)
             android.util.Log.i("MuviInspect", "inspect failed in ${System.currentTimeMillis() - started} ms: ${error.message?.take(160)}")
@@ -65,25 +91,31 @@ class Inspector(private val engine: MediaEngine) {
     }
 
     private fun inspectGalleryFirst(
-        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)?,
+        url: String, session: String, deadline: Long, onPhase: ((String) -> Unit)?,
     ): InspectResult = try {
-        inspectPhotos(url, session)
+        inspectPhotos(url, session, deadline)
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
+        if (System.currentTimeMillis() >= deadline) throw timeoutError()
         onPhase?.invoke("Reading link as video…")
-        try { inspectMedia(url, session, timeoutMs, onPhase) } catch (mediaError: Exception) { throw moreInformative(error, mediaError) }
+        try { inspectMedia(url, session, deadline, onPhase) } catch (mediaError: Exception) { throw moreInformative(error, mediaError) }
     }
 
+    private fun timeoutError() = IllegalStateException(
+        "Reading this link timed out. Check your connection, then retry or download anyway.",
+    )
+
     private fun inspectMediaFirst(
-        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)?,
+        url: String, session: String, deadline: Long, onPhase: ((String) -> Unit)?,
     ): InspectResult = try {
-        inspectMedia(url, session, timeoutMs, onPhase)
+        inspectMedia(url, session, deadline, onPhase)
     } catch (error: Exception) {
         if (cancelled.contains(session)) throw error
         if (error.message?.contains("cancelled", true) == true) throw error
+        if (System.currentTimeMillis() >= deadline) throw error
         // The download engine found no video: its photos, if any.
         onPhase?.invoke("Checking for photos…")
-        try { inspectPhotos(url, session) } catch (photoError: Exception) { throw moreInformative(error, photoError) }
+        try { inspectPhotos(url, session, deadline) } catch (photoError: Exception) { throw moreInformative(error, photoError) }
     }
 
     /** When both engines fail, surface the error that tells the user what to do next. */
@@ -103,19 +135,21 @@ class Inspector(private val engine: MediaEngine) {
     }
 
     private fun inspectMedia(
-        url: String, session: String, timeoutMs: Long, onPhase: ((String) -> Unit)? = null,
+        url: String, session: String, deadline: Long, onPhase: ((String) -> Unit)? = null,
     ): InspectResult {
         // YouTube: on bot-check / PO-token / 403 / no-formats, walk the player-client chain
         // before surfacing an error (cookies are the last resort, not the first).
         val youtube = Providers.isYouTubeHost(url)
-        val clients = if (youtube) YoutubeClients.attempts else listOf<String?>(null)
-        val deadline = System.currentTimeMillis() + timeoutMs + CLIENT_FALLBACK_BUDGET_MS
+        // Last successful client first: on networks where default is bot-checked, this skips
+        // the guaranteed-failed first attempt (and its delay) entirely.
+        val clients = if (youtube) YoutubeClients.ordered(engine.lastYoutubeClient) else listOf<String?>(null)
         var lastError: Exception? = null
         for ((index, client) in clients.withIndex()) {
             if (cancelled.contains(session)) throw IllegalStateException("Inspection cancelled. Ready items are kept.")
-            if (index > 0) onPhase?.invoke("YouTube blocked that player — trying another…")
-            val remaining = (deadline - System.currentTimeMillis()).coerceAtLeast(15_000L)
-            val attemptTimeout = if (index == 0) timeoutMs else minOf(CLIENT_ATTEMPT_MS, remaining)
+            // Fallback is normal, not an alarm: calm stage copy that still shows progress.
+            if (index > 0) onPhase?.invoke("Still reading link…")
+            val attemptTimeout = InspectBudget.attemptTimeout(index, deadline - System.currentTimeMillis())
+                ?: throw (lastError ?: timeoutError())
             try {
                 val result = inspectMediaOnce(url, session, attemptTimeout, client)
                 val media = (result as? InspectResult.Media)?.media
@@ -126,11 +160,16 @@ class Inspector(private val engine: MediaEngine) {
                     lastError = IllegalStateException("No downloadable formats found for this video.")
                     continue
                 }
+                if (youtube) engine.lastYoutubeClient = YoutubeClients.name(client)
                 return result
             } catch (error: Exception) {
                 lastError = error
                 if (cancelled.contains(session)) throw error
-                if (!youtube || YoutubeClients.next(index, error.message) == null) throw error
+                // A timed-out attempt also earns the next client, while overall budget remains.
+                val timedOut = error.message?.contains("timed out", true) == true
+                if (!youtube || (YoutubeClients.next(index, error.message, clients) == null && !timedOut) ||
+                    index + 1 >= clients.size
+                ) throw error
                 android.util.Log.i("MuviInspect", "client ${client ?: "default"} failed, falling back: ${error.message?.take(140)}")
             }
         }
@@ -161,8 +200,9 @@ class Inspector(private val engine: MediaEngine) {
         return InspectResult.Media(Formats.mediaInfo(url, info).copy(infoJsonPath = infoFile?.absolutePath))
     }
 
-    private fun inspectPhotos(url: String, session: String): InspectResult {
-        val listing = engine.galleryEngine.inspect(url, cookiesFile = cookiesFile()?.absolutePath, timeoutSeconds = GALLERY_INSPECT_SECONDS, cancelled = { cancelled.contains(session) })
+    private fun inspectPhotos(url: String, session: String, deadline: Long): InspectResult {
+        val budgetMs = InspectBudget.galleryTimeout(deadline - System.currentTimeMillis()) ?: throw timeoutError()
+        val listing = engine.galleryEngine.inspect(url, cookiesFile = cookiesFile()?.absolutePath, timeoutSeconds = (budgetMs / 1000).coerceAtLeast(5), cancelled = { cancelled.contains(session) })
         check(!cancelled.contains(session)) { "Inspection cancelled. Ready items are kept." }
         val post = GalleryRead.read(listing, url)
             ?: throw IllegalStateException("This link has no downloadable video or images.")
@@ -219,11 +259,15 @@ class Inspector(private val engine: MediaEngine) {
 
     /** Streams a collection's entries; the callback runs on this thread as the engine prints them. */
     fun discover(input: String, session: String, start: Int, end: Int, onEntry: (PlaylistEntry) -> Unit): PlaylistDiscovery =
-        discoverWithClient(input, session, start, end, onEntry, clientIndex = 0)
+        discoverWithClient(input, session, start, end, onEntry, clientIndex = 0,
+            chain = YoutubeClients.ordered(engine.lastYoutubeClient),
+            deadline = System.currentTimeMillis() + InspectBudget.OVERALL_MS)
 
     private fun discoverWithClient(
         input: String, session: String, start: Int, end: Int,
         onEntry: (PlaylistEntry) -> Unit, clientIndex: Int,
+        chain: List<String?> = YoutubeClients.attempts,
+        deadline: Long = System.currentTimeMillis() + InspectBudget.OVERALL_MS,
     ): PlaylistDiscovery {
         val url = Providers.validateUrl(input)
         require(start >= 1 && end >= start && end - start < 1000) { "Choose a valid playlist range." }
@@ -234,7 +278,7 @@ class Inspector(private val engine: MediaEngine) {
         var state = "completed"
         var error: String? = null
 
-        val request = request(url, if (Providers.isYouTubeHost(url)) YoutubeClients.attempts[clientIndex] else null).apply {
+        val request = request(url, if (Providers.isYouTubeHost(url)) chain[clientIndex] else null).apply {
             addOption("--flat-playlist")
             addOption("--lazy-playlist")
             addOption("--dump-json")
@@ -242,7 +286,9 @@ class Inspector(private val engine: MediaEngine) {
             addOption("--playlist-end", (end + 1).toString())
         }
         try {
-            execute(request, session, PAGE_DEADLINE_MS) { line ->
+            val remaining = deadline - System.currentTimeMillis()
+            if (remaining < InspectBudget.MIN_ATTEMPT_MS) throw timeoutError()
+            execute(request, session, minOf(PAGE_DEADLINE_MS, remaining)) { line ->
                 if (!line.trimStart().startsWith("{")) return@execute
                 val info = runCatching { JSONObject(line) }.getOrNull() ?: return@execute
                 position = info.optInt("playlist_index", position + 1).takeIf { it > position } ?: (position + 1)
@@ -278,9 +324,12 @@ class Inspector(private val engine: MediaEngine) {
         }
         // YouTube blocked this client while listing the playlist: try the next player client.
         if (entries.isEmpty() && state == "failed" && Providers.isYouTubeHost(url) &&
-            YoutubeClients.next(clientIndex, error) != null && !cancelled.contains(session)
+            YoutubeClients.next(clientIndex, error, chain) != null && !cancelled.contains(session)
         ) {
-            return discoverWithClient(input, session, start, end, onEntry, clientIndex + 1)
+            return discoverWithClient(input, session, start, end, onEntry, clientIndex + 1, chain, deadline)
+        }
+        if (entries.isNotEmpty() && Providers.isYouTubeHost(url)) {
+            engine.lastYoutubeClient = YoutubeClients.name(chain[clientIndex])
         }
         val all = entries.values.sortedBy { it.position }
         if (all.isEmpty() && state == "completed") { state = "failed"; error = "No downloadable items were found in this collection." }
@@ -301,11 +350,8 @@ class Inspector(private val engine: MediaEngine) {
 
     companion object {
         const val CACHE_MS = 10 * 60_000L
-        const val INSPECT_TIMEOUT_MS = 90_000L
-        const val PAGE_DEADLINE_MS = 90_000L
-        /** Per fallback-client inspect budget; bot checks fail fast, successes need challenge time. */
-        const val CLIENT_ATTEMPT_MS = 60_000L
-        const val CLIENT_FALLBACK_BUDGET_MS = 240_000L
-        const val GALLERY_INSPECT_SECONDS = 45L
+        /** Overall inspection budget; see [InspectBudget]. */
+        const val INSPECT_TIMEOUT_MS = InspectBudget.OVERALL_MS
+        const val PAGE_DEADLINE_MS = 60_000L
     }
 }
