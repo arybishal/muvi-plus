@@ -3,6 +3,7 @@ package com.muvi.feature.library
 import android.content.Intent
 import android.net.Uri
 import android.os.StatFs
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -116,6 +117,11 @@ fun LibraryScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
+
+    // One back press = one step: close detail/search before leaving the tab.
+    BackHandler(enabled = selected != null || showSearch) {
+        if (selected != null) selected = null else { showSearch = false; query = "" }
+    }
 
     val videoPerm = repository.requiredVideoPermission()
     var hasVideo by remember { mutableStateOf(context.hasPermission(videoPerm)) }

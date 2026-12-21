@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.util.Size
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -167,6 +168,16 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var deletingFolder by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
     var deleting by remember { mutableStateOf<List<VideoItem>?>(null) }
     var pendingRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    // One back press = one step back. Without this the system back pops the
+    // whole Videos tab to the Downloads home, even from inside a folder.
+    BackHandler(enabled = selectionMode || selectedFolder != null || showSearch) {
+        when {
+            selectionMode -> { selectionMode = false; selectedIds = emptySet() }
+            selectedFolder != null -> selectedFolder = null
+            else -> { showSearch = false; query = "" }
+        }
+    }
 
     fun showToast(message: String) {
         Toast.makeText(context, message, Toast.LENGTH_SHORT).show()

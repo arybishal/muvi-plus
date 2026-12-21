@@ -47,6 +47,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -122,12 +124,14 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -208,6 +212,7 @@ fun VideoPlayerScreen(
     var controlsTick by remember { mutableIntStateOf(0) }
     var sheet by remember { mutableStateOf(PlayerSheet.NONE) }
     var isLocked by remember { mutableStateOf(false) }
+    var subtitlePlacement by remember { mutableStateOf(false) }
     var unlockPillVisible by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var frameRateMode by remember { mutableStateOf(FrameRateMode.DEFAULT) }
@@ -489,6 +494,10 @@ fun VideoPlayerScreen(
 
     BackHandler {
         when {
+            subtitlePlacement -> {
+                subtitlePlacement = false
+                controller.commitSubtitlePosition()
+            }
             sheet != PlayerSheet.NONE -> sheet = PlayerSheet.NONE
             isLocked -> unlockPillVisible = true
             else -> {
@@ -829,6 +838,10 @@ fun VideoPlayerScreen(
                     controller.playNext()
                     bumpControls()
                 },
+                onRotate = {
+                    toggleOrientation()
+                    bumpControls()
+                },
                 onPip = { enterPip() },
                 onOverflow = { sheet = PlayerSheet.OVERFLOW },
                 onSeek = { target ->
@@ -1015,6 +1028,130 @@ fun VideoPlayerScreen(
             }
         }
 
+        // ---- draggable subtitle overlay ------------------------------------
+        // SRT/VTT cues parsed by the controller render here so they can be
+        // dragged and restyled live. In placement mode a sample line is
+        // shown so embedded-track users can also drag the position.
+        if (!inPip && (controller.overlayCues.isNotEmpty() || subtitlePlacement) &&
+            !controller.subtitleDisabled
+        ) {
+            val cueText = if (subtitlePlacement) {
+                SubtitleCues.cueAt(
+                    controller.overlayCues,
+                    controller.positionMs + controller.spuDelayMs
+                )?.text ?: "Drag me to move subtitles"
+            } else {
+                SubtitleCues.cueAt(
+                    controller.overlayCues,
+                    controller.positionMs + controller.spuDelayMs
+                )?.text
+            }
+            if (cueText != null) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val maxW = constraints.maxWidth.toFloat()
+                    val maxH = constraints.maxHeight.toFloat()
+                    val fontSize = when (controller.subtitleSize.lowercase()) {
+                        "small" -> 15.sp
+                        "large" -> 24.sp
+                        "xlarge" -> 30.sp
+                        else -> 19.sp
+                    }
+                    Box(
+                        modifier = Modifier
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height) {
+                                    placeable.placeRelative(
+                                        (controller.subtitlePosX * maxW -
+                                            placeable.width / 2f).toInt()
+                                            .coerceIn(0, (maxW - placeable.width).toInt().coerceAtLeast(0)),
+                                        (controller.subtitlePosY * maxH -
+                                            placeable.height / 2f).toInt()
+                                            .coerceIn(0, (maxH - placeable.height).toInt().coerceAtLeast(0))
+                                    )
+                                }
+                            }
+                            .widthIn(max = 560.dp)
+                            .pointerInput(maxW, maxH) {
+                                detectDragGestures(
+                                    onDragEnd = { controller.commitSubtitlePosition() },
+                                    onDragCancel = { controller.commitSubtitlePosition() }
+                                ) { change, drag ->
+                                    change.consume()
+                                    controller.moveSubtitle(
+                                        controller.subtitlePosX + drag.x / maxW,
+                                        controller.subtitlePosY + drag.y / maxH
+                                    )
+                                }
+                            }
+                            .then(
+                                if (subtitlePlacement) {
+                                    Modifier.border(1.dp, MuviOrange, RoundedCornerShape(8.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .background(
+                                Color.Black.copy(
+                                    alpha = controller.subtitleBgOpacity / 255f
+                                ),
+                                RoundedCornerShape(6.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = cueText,
+                            color = Color(0xFF000000 or controller.subtitleColor.toLong()),
+                            fontSize = fontSize,
+                            lineHeight = fontSize * 1.25f,
+                            fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
+                            style = TextStyle(
+                                shadow = if (controller.subtitleOutline > 0) {
+                                    Shadow(
+                                        color = Color.Black,
+                                        blurRadius = controller.subtitleOutline * 2f
+                                    )
+                                } else {
+                                    null
+                                }
+                            )
+                        )
+                    }
+                }
+            }
+            if (subtitlePlacement) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 12.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xCC16161D))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Drag the subtitle anywhere",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(
+                        "Done",
+                        color = MuviOrange,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        modifier = Modifier.clickable {
+                            subtitlePlacement = false
+                            controller.commitSubtitlePosition()
+                        }
+                    )
+                }
+            }
+        }
+
         // ---- sheets ------------------------------------------------------------
         if (sheet != PlayerSheet.NONE && !inPip) {
             PlayerSheets(
@@ -1045,7 +1182,11 @@ fun VideoPlayerScreen(
                     applyFrameRate(mode)
                     sheet = PlayerSheet.NONE
                 },
-                onHud = { showHud(it) }
+                onHud = { showHud(it) },
+                onMoveSubtitles = {
+                    sheet = PlayerSheet.NONE
+                    subtitlePlacement = true
+                }
             )
         }
     }
@@ -1067,6 +1208,7 @@ private fun PlayerOverlay(
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
+    onRotate: () -> Unit,
     onPip: () -> Unit,
     onOverflow: () -> Unit,
     onSeek: (Long) -> Unit,
@@ -1245,6 +1387,12 @@ private fun PlayerOverlay(
                     )
                 }
                 OverlayIconButton(
+                    icon = Icons.Outlined.ScreenRotation,
+                    description = "Rotate screen (landscape / portrait)",
+                    tint = overlayFg,
+                    onClick = onRotate
+                )
+                OverlayIconButton(
                     icon = Icons.Outlined.PictureInPictureAlt,
                     description = "Picture in picture",
                     tint = overlayFg,
@@ -1416,14 +1564,15 @@ private fun PlayerSheets(
     onRotate: () -> Unit,
     onScreenshot: () -> Unit,
     onFrameRate: (FrameRateMode) -> Unit,
-    onHud: (String) -> Unit
+    onHud: (String) -> Unit,
+    onMoveSubtitles: () -> Unit
 ) {
     val title = when (sheet) {
         PlayerSheet.OVERFLOW -> "More options"
         PlayerSheet.SPEED -> "Playback speed"
         PlayerSheet.AUDIO -> "Audio track"
         PlayerSheet.SUBTITLES -> "Subtitles"
-        PlayerSheet.SUBTITLE_STYLE -> "Subtitle size & style"
+        PlayerSheet.SUBTITLE_STYLE -> "Subtitle size, style & position"
         PlayerSheet.AUDIO_DELAY -> "Audio delay"
         PlayerSheet.EQUALIZER -> "Equalizer"
         PlayerSheet.ASPECT -> "Aspect ratio"
@@ -1544,9 +1693,54 @@ private fun PlayerSheets(
                         onClick = { controller.setSubtitleStyle(style) }
                     )
                 }
+                SheetSectionLabel("Text color")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        0xFFFFFF to "White",
+                        0xFFFF00 to "Yellow",
+                        0x00E5FF to "Cyan",
+                        0x69F0AE to "Green",
+                        0xFF9100 to "Orange"
+                    ).forEach { (color, label) ->
+                        SheetChip(label, controller.subtitleColor == color) {
+                            controller.setSubtitleColor(color)
+                        }
+                    }
+                }
+                SheetSectionLabel("Background box")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Off", 90 to "Soft", 170 to "Strong").forEach { (opacity, label) ->
+                        SheetChip(label, controller.subtitleBgOpacity == opacity) {
+                            controller.setSubtitleBgOpacity(opacity)
+                        }
+                    }
+                }
+                SheetSectionLabel("Outline / shadow")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Off", 2 to "Thin", 4 to "Thick").forEach { (thickness, label) ->
+                        SheetChip(label, controller.subtitleOutline == thickness) {
+                            controller.setSubtitleOutline(thickness)
+                        }
+                    }
+                }
+                SheetSectionLabel("Position")
+                SheetRow(
+                    title = "Move subtitles (drag)",
+                    value = "Drag the subtitle up, down or sideways",
+                    selected = false,
+                    showChevron = true,
+                    onClick = onMoveSubtitles
+                )
+                SheetRow(
+                    title = "Reset subtitle look & position",
+                    value = null,
+                    selected = false,
+                    onClick = { controller.resetSubtitleCustomization() }
+                )
                 Text(
-                    "Size and style apply immediately; playback continues " +
-                        "from the same position.",
+                    "Changes apply immediately and are remembered for every " +
+                        "video. You can also drag the subtitle text itself " +
+                        "while it is on screen.",
                     color = MuviColors.TextSecondary,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -1576,8 +1770,9 @@ private fun PlayerSheets(
                     SheetRow(
                         title = mode.label,
                         value = when (mode) {
-                            AspectMode.FIT -> "Original ratio"
-                            AspectMode.STRETCH -> "Fill, ignoring ratio"
+                            AspectMode.FIT -> "Original ratio, black bars if needed"
+                            AspectMode.COVER -> "Cover the whole screen, crop overflow, no black bars"
+                            AspectMode.STRETCH -> "Stretch to fill, ignoring ratio"
                             AspectMode.CROP -> "Zoom and crop edges"
                             AspectMode.WIDE -> "Force 16:9"
                             AspectMode.CLASSIC -> "Force 4:3"

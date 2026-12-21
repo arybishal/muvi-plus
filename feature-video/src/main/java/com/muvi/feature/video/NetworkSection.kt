@@ -1,5 +1,6 @@
 package com.muvi.feature.video
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -252,6 +253,11 @@ private fun ServerBrowser(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
 
+    // One back press = one folder up; at the server root, back to the server list.
+    BackHandler {
+        if (path.isNotEmpty()) path = parentOf(path) else onBack()
+    }
+
     LaunchedEffect(server.id, path) {
         loading = true
         error = null
@@ -267,8 +273,8 @@ private fun ServerBrowser(
             modifier = Modifier.fillMaxWidth().padding(start = MuviSpacing.sm, end = MuviSpacing.md),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to servers", tint = MuviColors.TextSecondary)
+            IconButton(onClick = { if (path.isNotEmpty()) path = parentOf(path) else onBack() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back one step", tint = MuviColors.TextSecondary)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(

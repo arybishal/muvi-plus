@@ -1,5 +1,6 @@
 package com.muvi.feature.video
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -299,6 +300,8 @@ fun PlaylistsSection(
     modifier: Modifier = Modifier
 ) {
     var selected by remember { mutableStateOf<VideoPlaylist?>(null) }
+    // One back press returns to the playlist list, not home.
+    BackHandler(enabled = selected != null) { selected = null }
     val current = selected
     if (current == null) {
         PlaylistList(repository = repository, onOpen = { selected = it }, modifier = modifier)

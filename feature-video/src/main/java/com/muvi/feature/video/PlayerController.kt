@@ -50,7 +50,10 @@ internal enum class AspectMode(
     val ratio: String?
 ) {
     FIT("Fit", MediaPlayer.ScaleType.SURFACE_BEST_FIT, null),
-    STRETCH("Fill", MediaPlayer.ScaleType.SURFACE_FILL, null),
+    // Exact cover: scale until the video covers the whole screen, crop the
+    // overflow, no black bars and no distortion.
+    COVER("Fill screen", MediaPlayer.ScaleType.SURFACE_FIT_SCREEN, null),
+    STRETCH("Stretch", MediaPlayer.ScaleType.SURFACE_FILL, null),
     CROP("Zoom", MediaPlayer.ScaleType.SURFACE_FIT_SCREEN, null),
     WIDE("16:9", MediaPlayer.ScaleType.SURFACE_BEST_FIT, "16:9"),
     CLASSIC("4:3", MediaPlayer.ScaleType.SURFACE_BEST_FIT, "4:3")
@@ -150,6 +153,18 @@ internal class PlayerController(
         runCatching { SubtitleStyle.valueOf(prefs.getString(KEY_SUB_STYLE, null) ?: "") }
             .getOrDefault(SubtitleStyle.WHITE)
     ); private set
+    // Subtitle customization (persisted). Color is an 0xRRGGBB value; the
+    // overlay renderer and the libVLC freetype renderer share these.
+    var subtitleColor by mutableIntStateOf(prefs.getInt(KEY_SUB_COLOR, 0xFFFFFF)); private set
+    var subtitleBgOpacity by mutableIntStateOf(prefs.getInt(KEY_SUB_BG, 0)); private set
+    var subtitleOutline by mutableIntStateOf(prefs.getInt(KEY_SUB_OUTLINE, 4)); private set
+    // Draggable subtitle position as a fraction of the screen (0..1), so it
+    // stays sensible across rotation and aspect-ratio changes.
+    var subtitlePosX by mutableFloatStateOf(prefs.getFloat(KEY_SUB_POS_X, 0.5f)); private set
+    var subtitlePosY by mutableFloatStateOf(prefs.getFloat(KEY_SUB_POS_Y, 0.88f)); private set
+    var subtitlePositionCustom by mutableStateOf(prefs.getBoolean(KEY_SUB_POS_CUSTOM, false)); private set
+    /** Parsed SRT/VTT cues shown in the draggable overlay; empty = libVLC renders. */
+    var overlayCues by mutableStateOf<List<SubtitleCue>>(emptyList()); private set
     var toastMessage by mutableStateOf<String?>(null); private set
     var toastCounter by mutableIntStateOf(0); private set
 
@@ -184,7 +199,7 @@ internal class PlayerController(
             "--audio-time-stretch",
             "--network-caching=1500",
             "--freetype-rel-fontsize=${subtitleSizeToRelFontSize(subtitleSizeSetting)}"
-        ).apply { addAll(subtitleStyleOptions(subtitleStyle)) }
+        ).apply { addAll(subtitleStyleOptions()) }
     )
     private val player = MediaPlayer(libVlc)
     private var openDescriptor: ParcelFileDescriptor? = null
@@ -377,6 +392,20 @@ internal class PlayerController(
                 "realFile=${realFile?.absolutePath} size=${realFile?.length()} " +
                 "fd=${descriptor != null} fdSize=${runCatching { descriptor?.statSize }.getOrNull()}",
         )
+        // Draggable-overlay subtitles: parse a sidecar .srt/.vtt next to the
+        // video ourselves. Keep existing cues on reloads of the same item
+        // (style changes reopen the media and must not lose the overlay).
+        if (overlayCues.isEmpty()) {
+            val sidecar = findSidecarSubtitle(uri)
+                ?.takeIf { it.extension.lowercase() in listOf("srt", "vtt") }
+            val parsed = sidecar?.let { file ->
+                runCatching { SubtitleCues.parse(file.readText()) }.getOrDefault(emptyList())
+            }.orEmpty()
+            if (parsed.isNotEmpty()) {
+                overlayCues = parsed
+                externalSubtitleName = sidecar?.name
+            }
+        }
         val media = when {
             realFile != null -> Media(libVlc, Uri.fromFile(realFile))
             descriptor != null -> Media(libVlc, descriptor.fileDescriptor)
@@ -388,9 +417,11 @@ internal class PlayerController(
         if (softwareDecode) media.addOption(":codec=avcodec")
         if (startPosMs > 0L) media.addOption(":start-time=${startPosMs / 1000.0}")
         if (!autoplay) media.addOption(":start-paused")
-        media.addOption(":sub-autodetect-file=1")
+        // When we parsed a sidecar SRT/VTT ourselves, the overlay shows it;
+        // stop libVLC auto-detecting the same file and drawing it twice.
+        media.addOption(if (overlayCues.isNotEmpty()) ":sub-autodetect-file=0" else ":sub-autodetect-file=1")
         media.addOption(":freetype-rel-fontsize=${subtitleSizeToRelFontSize(subtitleSize)}")
-        subtitleStyleOptions(subtitleStyle).forEach { option ->
+        subtitleStyleOptions().forEach { option ->
             media.addOption(":" + option.removePrefix("--"))
         }
         // Sidecar subtitles: file:// media is covered by auto-detection, but
@@ -518,6 +549,7 @@ internal class PlayerController(
         player.setAudioDelay(0L)
         subtitleDisabled = false
         externalSubtitleName = null
+        overlayCues = emptyList()
         abStartMs = -1L
         abEndMs = -1L
         pendingTrackRestore = null
@@ -578,8 +610,21 @@ internal class PlayerController(
      * the layout view itself changed: re-applying scale/aspect here was the
      * root cause of the black-after-pause bug.
      */
+    private var lastLayoutSize: Pair<Int, Int>? = null
+
     fun onLayoutUpdated(layout: VLCVideoLayout) {
-        if (layoutRef !== layout) attachLayout(layout)
+        if (layoutRef !== layout) {
+            attachLayout(layout)
+            return
+        }
+        // Rotation/resize: the surface size changed, so scale/aspect (Fit,
+        // Fill screen cover, Zoom) must be recomputed for the new size.
+        val size = layout.width to layout.height
+        if (size.first > 0 && size.second > 0 && size != lastLayoutSize) {
+            lastLayoutSize = size
+            appliedLayoutKey = null
+            applyVideoLayout()
+        }
     }
 
     /** Called from AndroidView onRelease when the layout leaves composition. */
@@ -621,7 +666,11 @@ internal class PlayerController(
         runCatching {
             player.setVideoScale(aspect.scale)
             player.aspectRatio = if (zoom > 1.02f) null else aspect.ratio
-            player.scale = zoom
+            // libVLC scale 0 = "fit to window" and is what makes Fit /
+            // Fill screen / Zoom actually size to the surface. Setting 1.0
+            // (the old code, zoom's default) forced 1:1 pixels and broke
+            // every aspect mode, so Zoom never covered the screen.
+            player.scale = if (zoom > 1.02f) zoom else 0f
         }
     }
 
@@ -813,6 +862,8 @@ internal class PlayerController(
     }
 
     fun selectSubtitleTrack(id: Int) {
+        // Choosing an embedded track (or Off) replaces the overlay cues.
+        overlayCues = emptyList()
         if (id < 0) {
             subtitleDisabled = true
             player.setSpuTrack(-1)
@@ -824,6 +875,22 @@ internal class PlayerController(
     }
 
     fun addExternalSubtitle(uri: Uri, displayName: String): Boolean {
+        // SRT/VTT: parse into the draggable overlay and silence libVLC's own
+        // subtitle rendering so the text is not drawn twice.
+        val parsed = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use { input ->
+                SubtitleCues.parse(input.readBytes().decodeToString())
+            }
+        }.getOrNull().orEmpty()
+        if (parsed.isNotEmpty()) {
+            overlayCues = parsed
+            externalSubtitleName = displayName
+            subtitleDisabled = false
+            runCatching { player.setSpuTrack(-1) }
+            trackTick++
+            return true
+        }
+        overlayCues = emptyList()
         val added = runCatching {
             player.addSlave(IMedia.Slave.Type.Subtitle, uri, true)
         }.getOrDefault(false)
@@ -860,7 +927,7 @@ internal class PlayerController(
     fun setSubtitleSize(size: String) {
         if (size == subtitleSize) return
         subtitleSize = size
-        reloadPreservingPosition()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
     }
 
     fun syncSubtitleSizeFromSettings(size: String) {
@@ -870,10 +937,78 @@ internal class PlayerController(
 
     @JvmName("setSubtitleStyleAction")
     fun setSubtitleStyle(style: SubtitleStyle) {
-        if (style == subtitleStyle) return
         subtitleStyle = style
-        prefs.edit().putString(KEY_SUB_STYLE, style.name).apply()
-        reloadPreservingPosition()
+        when (style) {
+            SubtitleStyle.WHITE -> { subtitleColor = 0xFFFFFF; subtitleBgOpacity = 0; subtitleOutline = 4 }
+            SubtitleStyle.YELLOW -> { subtitleColor = 0xFFFF00; subtitleBgOpacity = 0; subtitleOutline = 4 }
+            SubtitleStyle.BOXED -> { subtitleColor = 0xFFFFFF; subtitleBgOpacity = 160; subtitleOutline = 0 }
+        }
+        persistSubtitleCustomization()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    @JvmName("setSubtitleColorAction")
+    fun setSubtitleColor(color: Int) {
+        subtitleColor = color
+        persistSubtitleCustomization()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    @JvmName("setSubtitleBgOpacityAction")
+    fun setSubtitleBgOpacity(opacity: Int) {
+        subtitleBgOpacity = opacity.coerceIn(0, 255)
+        persistSubtitleCustomization()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    @JvmName("setSubtitleOutlineAction")
+    fun setSubtitleOutline(thickness: Int) {
+        subtitleOutline = thickness.coerceIn(0, 8)
+        persistSubtitleCustomization()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    /** Live drag update (overlay follows instantly; nothing persisted yet). */
+    fun moveSubtitle(xFraction: Float, yFraction: Float) {
+        subtitlePosX = xFraction.coerceIn(0.05f, 0.95f)
+        subtitlePosY = yFraction.coerceIn(0.05f, 0.97f)
+        subtitlePositionCustom = true
+    }
+
+    /** Drag finished: persist. Embedded tracks get the new vertical margin. */
+    fun commitSubtitlePosition() {
+        prefs.edit()
+            .putFloat(KEY_SUB_POS_X, subtitlePosX)
+            .putFloat(KEY_SUB_POS_Y, subtitlePosY)
+            .putBoolean(KEY_SUB_POS_CUSTOM, true)
+            .apply()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    fun resetSubtitleCustomization() {
+        subtitleColor = 0xFFFFFF
+        subtitleBgOpacity = 0
+        subtitleOutline = 4
+        subtitlePosX = 0.5f
+        subtitlePosY = 0.88f
+        subtitlePositionCustom = false
+        subtitleStyle = SubtitleStyle.WHITE
+        persistSubtitleCustomization()
+        prefs.edit()
+            .putFloat(KEY_SUB_POS_X, 0.5f)
+            .putFloat(KEY_SUB_POS_Y, 0.88f)
+            .putBoolean(KEY_SUB_POS_CUSTOM, false)
+            .apply()
+        if (overlayCues.isEmpty()) reloadPreservingPosition()
+    }
+
+    private fun persistSubtitleCustomization() {
+        prefs.edit()
+            .putString(KEY_SUB_STYLE, subtitleStyle.name)
+            .putInt(KEY_SUB_COLOR, subtitleColor)
+            .putInt(KEY_SUB_BG, subtitleBgOpacity)
+            .putInt(KEY_SUB_OUTLINE, subtitleOutline)
+            .apply()
     }
 
     /**
@@ -891,23 +1026,21 @@ internal class PlayerController(
         player.setAudioDelay(audioDelayMs * 1000L)
     }
 
-    private fun subtitleStyleOptions(style: SubtitleStyle): List<String> = when (style) {
-        SubtitleStyle.WHITE -> listOf(
-            "--freetype-color=16777215",
-            "--freetype-background-opacity=0",
-            "--freetype-outline-thickness=4"
-        )
-        SubtitleStyle.YELLOW -> listOf(
-            "--freetype-color=16776960",
-            "--freetype-background-opacity=0",
-            "--freetype-outline-thickness=4"
-        )
-        SubtitleStyle.BOXED -> listOf(
-            "--freetype-color=16777215",
+    private fun subtitleStyleOptions(): List<String> {
+        val options = mutableListOf(
+            "--freetype-color=$subtitleColor",
             "--freetype-background-color=0",
-            "--freetype-background-opacity=160",
-            "--freetype-outline-thickness=0"
+            "--freetype-background-opacity=$subtitleBgOpacity",
+            "--freetype-outline-thickness=$subtitleOutline"
         )
+        // Dragged position for embedded tracks: libVLC can only shift
+        // subtitles vertically (--sub-margin, px from the bottom on a
+        // 1080p reference). Sideways placement needs the overlay renderer.
+        if (subtitlePositionCustom) {
+            val marginPx = ((1f - subtitlePosY) * 1080f).toInt().coerceAtLeast(0)
+            options += "--sub-margin=$marginPx"
+        }
+        return options
     }
 
     // ---- chapters / stats -------------------------------------------------------
@@ -1289,6 +1422,14 @@ internal class PlayerController(
     private fun applyPendingSidecarAndTracks() {
         pendingSidecar?.let { file ->
             pendingSidecar = null
+            if (overlayCues.isNotEmpty()) {
+                // Already parsed into the draggable overlay in openMedia.
+                externalSubtitleName = file.name
+                subtitleDisabled = false
+                runCatching { player.setSpuTrack(-1) }
+                trackTick++
+                return@let
+            }
             val added = runCatching {
                 player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(file), true)
             }.getOrDefault(false)
@@ -1376,6 +1517,12 @@ internal class PlayerController(
         private const val CHANNEL_ID = "muvi_playback"
         private const val NOTIFICATION_ID = 4201
         private const val KEY_SUB_STYLE = "subtitle_style"
+        private const val KEY_SUB_COLOR = "subtitle_color"
+        private const val KEY_SUB_BG = "subtitle_bg_opacity"
+        private const val KEY_SUB_OUTLINE = "subtitle_outline"
+        private const val KEY_SUB_POS_X = "subtitle_pos_x"
+        private const val KEY_SUB_POS_Y = "subtitle_pos_y"
+        private const val KEY_SUB_POS_CUSTOM = "subtitle_pos_custom"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_EQ_PREAMP = "eq_preamp"
