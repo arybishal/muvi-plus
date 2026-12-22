@@ -41,7 +41,6 @@ import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -85,6 +84,7 @@ import com.muvi.feature.downloader.engine.InspectResult
 import com.muvi.feature.downloader.engine.Job
 import com.muvi.feature.downloader.engine.JobStatus
 import com.muvi.feature.downloader.engine.MediaEngine
+import com.muvi.feature.downloader.engine.MediaKind
 import com.muvi.feature.downloader.engine.Providers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job as CoroutineJob
@@ -123,6 +123,7 @@ fun DownloadsScreen(
     sharedUrl: String?,
     onConsumeSharedUrl: () -> Unit,
     modifier: Modifier = Modifier,
+    onPlayDownload: (Job) -> Unit = {},
 ) {
     val jobs by engine.jobs.collectAsStateWithLifecycle()
     val settings by engine.settings.collectAsStateWithLifecycle()
@@ -135,7 +136,6 @@ fun DownloadsScreen(
 
     var draft by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(DownloadFilter.ALL) }
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var preview by remember { mutableStateOf<PreviewState>(PreviewState.None) }
     var reviewOpen by remember { mutableStateOf(false) }
     var inspectSession by remember { mutableStateOf<String?>(null) }
@@ -258,9 +258,6 @@ fun DownloadsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = { settingsOpen = true }) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Download settings")
-                }
             }
         }
 
@@ -290,7 +287,7 @@ fun DownloadsScreen(
                                 engineState.phase == "checking" -> "Preparing download engine…"
                                 engineState.updateError != null ->
                                     "Engine update failed — downloads use the built-in engine. " +
-                                        "Tap the gear to retry."
+                                        "Retry from Settings, Download settings."
                                 else -> "Download engine ready"
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -441,28 +438,28 @@ fun DownloadsScreen(
                 }
                 if (active.isNotEmpty()) {
                     item { GroupHeader("In progress · ${active.size}") }
-                    items(active, key = { "a-${it.id}" }) { job -> JobCard(engine, job) }
+                    items(active, key = { "a-${it.id}" }) { job -> JobCard(engine, job, onPlayDownload) }
                 }
                 if (attention.isNotEmpty()) {
                     item { GroupHeader("Needs attention · ${attention.size}") }
-                    items(attention, key = { "f-${it.id}" }) { job -> JobCard(engine, job) }
+                    items(attention, key = { "f-${it.id}" }) { job -> JobCard(engine, job, onPlayDownload) }
                 }
                 savedGroups.forEach { (label, list) ->
                     item(key = "d-$label") { DateHeader(label) }
-                    items(list, key = { "s-${it.id}" }) { job -> JobCard(engine, job) }
+                    items(list, key = { "s-${it.id}" }) { job -> JobCard(engine, job, onPlayDownload) }
                 }
             }
 
             DownloadFilter.ACTIVE -> {
                 if (active.isEmpty()) item { Note("Nothing is downloading", "Paste a link to start one.") }
-                items(active, key = { it.id }) { job -> JobCard(engine, job) }
+                items(active, key = { it.id }) { job -> JobCard(engine, job, onPlayDownload) }
             }
 
             DownloadFilter.FAILED -> {
                 if (attention.isEmpty()) {
                     item { Note("No failed downloads", "Failed and cancelled downloads show up here with Retry.") }
                 }
-                items(attention, key = { it.id }) { job -> JobCard(engine, job) }
+                items(attention, key = { it.id }) { job -> JobCard(engine, job, onPlayDownload) }
             }
 
             DownloadFilter.FINISHED -> {
@@ -476,7 +473,7 @@ fun DownloadsScreen(
                 }
                 savedGroups.forEach { (label, list) ->
                     item(key = "d-$label") { DateHeader(label) }
-                    items(list, key = { it.id }) { job -> JobCard(engine, job) }
+                    items(list, key = { it.id }) { job -> JobCard(engine, job, onPlayDownload) }
                 }
             }
         }
@@ -508,9 +505,6 @@ fun DownloadsScreen(
         )
     }
 
-    if (settingsOpen) {
-        EngineSettingsSheet(engine = engine, onDismiss = { settingsOpen = false })
-    }
 }
 
 @Composable
@@ -575,8 +569,9 @@ private fun DateHeader(text: String) {
 }
 
 @Composable
-private fun JobCard(engine: MediaEngine, job: Job) {
+private fun JobCard(engine: MediaEngine, job: Job, onPlayDownload: (Job) -> Unit) {
     val inFlight = job.status.active || job.status == JobStatus.PAUSED
+    val playable = job.status == JobStatus.COMPLETED && job.file != null && job.kind != MediaKind.PHOTOS
     val clipboard = LocalClipboardManager.current
     var detailOpen by remember(job.id) { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
@@ -586,6 +581,7 @@ private fun JobCard(engine: MediaEngine, job: Job) {
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
+            .then(if (playable) Modifier.clickable { onPlayDownload(job) } else Modifier)
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.Top) {
@@ -620,7 +616,7 @@ private fun JobCard(engine: MediaEngine, job: Job) {
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            JobMenu(engine = engine, job = job)
+            JobMenu(engine = engine, job = job, playable = playable, onPlayDownload = onPlayDownload)
         }
 
         if (inFlight) {
@@ -723,7 +719,7 @@ private fun JobThumb(job: Job) {
 }
 
 @Composable
-private fun JobMenu(engine: MediaEngine, job: Job) {
+private fun JobMenu(engine: MediaEngine, job: Job, playable: Boolean, onPlayDownload: (Job) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { open = true }, modifier = Modifier.size(32.dp)) {
@@ -733,6 +729,18 @@ private fun JobMenu(engine: MediaEngine, job: Job) {
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (playable) {
+                DropdownMenuItem(
+                    text = { Text("Play", style = MaterialTheme.typography.bodyMedium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Rounded.PlayArrow, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp),
+                        )
+                    },
+                    onClick = { open = false; onPlayDownload(job) },
+                )
+            }
             when (job.status) {
                 JobStatus.QUEUED, JobStatus.PREPARING, JobStatus.DOWNLOADING, JobStatus.PROCESSING ->
                     MenuAction("Pause") { open = false; engine.pause(job.id) }

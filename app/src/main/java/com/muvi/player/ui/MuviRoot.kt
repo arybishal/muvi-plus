@@ -55,6 +55,7 @@ import com.muvi.core.datastore.MuviPreferences
 import com.muvi.designsystem.theme.LocalReducedEffects
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.feature.downloader.engine.MediaEngine
+import java.io.File
 import com.muvi.feature.downloader.ui.DownloadsScreen
 import com.muvi.feature.downloader.ui.EngineSettingsSheet
 import com.muvi.feature.library.LibraryScreen
@@ -135,7 +136,23 @@ fun MuviRoot(
                     DownloadsScreen(
                         engine = downloads,
                         sharedUrl = sharedUrl,
-                        onConsumeSharedUrl = onConsumeSharedUrl
+                        onConsumeSharedUrl = onConsumeSharedUrl,
+                        onPlayDownload = { job ->
+                            scope.launch {
+                                // Prefer the Library entry (same URI handling, resume and
+                                // staged playback recovery as Library); fall back to the
+                                // downloaded file itself if registration never happened.
+                                val libraryId = "dl:${job.id}-0"
+                                val target = if (runCatching { repository.video(libraryId) }.getOrNull() != null) {
+                                    libraryId
+                                } else {
+                                    job.file?.let { Uri.fromFile(File(it)).toString() }
+                                }
+                                if (target != null) {
+                                    navController.navigate("player/${Uri.encode(target)}")
+                                }
+                            }
+                        }
                     )
                 }
                 composable(MuviDestination.Videos.route) {
