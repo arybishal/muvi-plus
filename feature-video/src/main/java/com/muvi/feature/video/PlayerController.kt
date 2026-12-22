@@ -50,11 +50,15 @@ internal enum class AspectMode(
     val ratio: String?
 ) {
     FIT("Fit", MediaPlayer.ScaleType.SURFACE_BEST_FIT, null),
-    // Exact cover: scale until the video covers the whole screen, crop the
-    // overflow, no black bars and no distortion.
-    COVER("Fill screen", MediaPlayer.ScaleType.SURFACE_FIT_SCREEN, null),
+    // Exact cover: best-fit rendering scaled up by coverScaleFactor() in
+    // the UI layer until it covers the whole screen, overflow cropped,
+    // no black bars and no distortion. (libVLC SURFACE_FIT_SCREEN left
+    // black bars here because the native scale reset below clobbered
+    // the cover scale libVLC computed.)
+    COVER("Fill screen", MediaPlayer.ScaleType.SURFACE_BEST_FIT, null),
     STRETCH("Stretch", MediaPlayer.ScaleType.SURFACE_FILL, null),
-    CROP("Zoom", MediaPlayer.ScaleType.SURFACE_FIT_SCREEN, null),
+    // Cover plus extra zoom, also applied in the UI layer.
+    CROP("Zoom", MediaPlayer.ScaleType.SURFACE_BEST_FIT, null),
     WIDE("16:9", MediaPlayer.ScaleType.SURFACE_BEST_FIT, "16:9"),
     CLASSIC("4:3", MediaPlayer.ScaleType.SURFACE_BEST_FIT, "4:3")
 }
@@ -80,7 +84,10 @@ internal data class PlayerStats(
     val droppedFrames: Int = -1,
     val displayedFrames: Int = -1,
     val frameRate: Float = 0f,
-    val inputBitrateKbps: Int = 0
+    val inputBitrateKbps: Int = 0,
+    val sarNum: Int = 1,
+    val sarDen: Int = 1,
+    val orientation: Int = 0
 )
 
 /**
@@ -246,6 +253,10 @@ internal class PlayerController(
             mainHandler.post {
                 surfacesAlive = true
                 voutLost = false
+                // Video size may only be known now; re-apply aspect so
+                // Fill screen / Stretch use the real dimensions.
+                appliedLayoutKey = null
+                applyVideoLayout()
                 refreshStats()
                 refreshChapters()
             }
@@ -660,17 +671,34 @@ internal class PlayerController(
      * actually changed since the last application.
      */
     private fun applyVideoLayout() {
-        val key = "${aspect.name}|$zoom"
+        // Pinch zoom and Fill/Zoom cover are graphics-layer scales in the
+        // UI, so the engine layout only depends on the aspect mode (and,
+        // for Stretch, the surface size).
+        val layoutW = layoutRef?.width?.takeIf { it > 0 }
+            ?: appContext.resources.displayMetrics.widthPixels
+        val layoutH = layoutRef?.height?.takeIf { it > 0 }
+            ?: appContext.resources.displayMetrics.heightPixels
+        val key = if (aspect == AspectMode.STRETCH) {
+            "${aspect.name}|${layoutW}x$layoutH"
+        } else {
+            aspect.name
+        }
         if (key == appliedLayoutKey) return
         appliedLayoutKey = key
         runCatching {
             player.setVideoScale(aspect.scale)
-            player.aspectRatio = if (zoom > 1.02f) null else aspect.ratio
-            // libVLC scale 0 = "fit to window" and is what makes Fit /
-            // Fill screen / Zoom actually size to the surface. Setting 1.0
-            // (the old code, zoom's default) forced 1:1 pixels and broke
-            // every aspect mode, so Zoom never covered the screen.
-            player.scale = if (zoom > 1.02f) zoom else 0f
+            player.aspectRatio = when (aspect) {
+                // Stretch: force display aspect to the screen ratio.
+                // (Previously aspect.ratio was null here, which undid the
+                // stretch libVLC had just applied.)
+                AspectMode.STRETCH -> "$layoutW:$layoutH"
+                else -> aspect.ratio
+            }
+            // 0 = fit to window. Fill/Zoom cover is NOT done here: the
+            // old code relied on SURFACE_FIT_SCREEN and then reset this
+            // scale to 0, clobbering libVLC's cover scale and leaving
+            // black bars. Cover is now a UI graphics-layer scale.
+            player.scale = 0f
         }
     }
 
@@ -691,8 +719,11 @@ internal class PlayerController(
 
     @JvmName("setZoomAction")
     fun setZoom(value: Float) {
+        // Applied as a graphics-layer scale in the UI (multiplied with
+        // the Fill/Zoom cover factor), not as a native libVLC scale:
+        // native scale is absolute pixels, so pinch zoom jumped instead
+        // of zooming relative to the fitted size.
         zoom = value.coerceIn(1f, 3f)
-        applyVideoLayout()
     }
 
     /** Re-attach if playback is running but the video output is gone. */
@@ -1093,7 +1124,10 @@ internal class PlayerController(
             } else {
                 0f
             },
-            inputBitrateKbps = ((engineStats?.inputBitrate ?: 0f) * 8f / 1000f).toInt()
+            inputBitrateKbps = ((engineStats?.inputBitrate ?: 0f) * 8f / 1000f).toInt(),
+            sarNum = video?.sarNum ?: 1,
+            sarDen = video?.sarDen ?: 1,
+            orientation = video?.orientation ?: 0
         )
     }
 
@@ -1457,6 +1491,9 @@ internal class PlayerController(
                 delay(250L)
                 if (released) break
                 positionMs = player.time.coerceAtLeast(0L)
+                // Cover factor needs the video size; keep refreshing
+                // until the track dimensions are known.
+                if (stats.width <= 0 && player.isPlaying) refreshStats()
                 val length = player.length
                 if (length > 0L) durationMs = length
                 if (abStartMs >= 0L && abEndMs > abStartMs && positionMs >= abEndMs) {

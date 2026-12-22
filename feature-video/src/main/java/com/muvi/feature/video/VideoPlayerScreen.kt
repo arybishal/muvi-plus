@@ -34,6 +34,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -213,6 +215,7 @@ fun VideoPlayerScreen(
     var sheet by remember { mutableStateOf(PlayerSheet.NONE) }
     var isLocked by remember { mutableStateOf(false) }
     var subtitlePlacement by remember { mutableStateOf(false) }
+    var aspectOverlayVisible by remember { mutableStateOf(false) }
     var unlockPillVisible by remember { mutableStateOf(false) }
     var inPip by remember { mutableStateOf(false) }
     var frameRateMode by remember { mutableStateOf(FrameRateMode.DEFAULT) }
@@ -262,10 +265,11 @@ fun VideoPlayerScreen(
     // scrubbing, or with a sheet open.
     LaunchedEffect(
         controlsVisible, controller.isPlaying, sheet, isLocked,
-        barScrubbing, seekPreviewMs, inPip, controlsTick
+        barScrubbing, seekPreviewMs, inPip, controlsTick, aspectOverlayVisible
     ) {
         if (controlsVisible && controller.isPlaying && sheet == PlayerSheet.NONE &&
-            !isLocked && !barScrubbing && seekPreviewMs < 0L && !inPip
+            !isLocked && !barScrubbing && seekPreviewMs < 0L && !inPip &&
+            !aspectOverlayVisible
         ) {
             delay(4000L)
             controlsVisible = false
@@ -299,6 +303,7 @@ fun VideoPlayerScreen(
                 inPip = pip
                 if (pip) {
                     controlsVisible = false
+                    aspectOverlayVisible = false
                     sheet = PlayerSheet.NONE
                 } else {
                     controlsVisible = true
@@ -494,6 +499,7 @@ fun VideoPlayerScreen(
 
     BackHandler {
         when {
+            aspectOverlayVisible -> aspectOverlayVisible = false
             subtitlePlacement -> {
                 subtitlePlacement = false
                 controller.commitSubtitlePosition()
@@ -520,6 +526,26 @@ fun VideoPlayerScreen(
             .background(Color.Black)
             .clipToBounds()
     ) {
+        // Fill screen / Zoom cover: scale the best-fit surface up until
+        // it covers the whole screen (overflow cropped by clipToBounds
+        // on the parent). Pinch zoom multiplies on top of the cover
+        // factor. Recomputes on rotation/resize and when the video
+        // size becomes known (controller.stats).
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val (videoW, videoH) = displayVideoSize(
+                controller.stats.width, controller.stats.height,
+                controller.stats.sarNum, controller.stats.sarDen,
+                controller.stats.orientation
+            )
+            val coverFactor = coverScaleFactor(
+                videoW, videoH, constraints.maxWidth, constraints.maxHeight
+            )
+            val baseScale = when (controller.aspect) {
+                AspectMode.COVER -> coverFactor
+                AspectMode.CROP -> coverFactor * 1.3f
+                else -> 1f
+            }
+            val pinchScale = if (controller.zoom > 1.02f) controller.zoom else 1f
         AndroidView(
             factory = { ctx ->
                 VLCVideoLayout(ctx).apply {
@@ -545,10 +571,13 @@ fun VideoPlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
+                    scaleX = baseScale * pinchScale
+                    scaleY = baseScale * pinchScale
                     translationX = if (controller.zoom > 1.02f) panX else 0f
                     translationY = if (controller.zoom > 1.02f) panY else 0f
                 }
         )
+        }
 
         // ---- gesture layer ------------------------------------------------
         Box(
@@ -704,7 +733,7 @@ fun VideoPlayerScreen(
                         dragGestureActive = false
                     }
                 }
-                .pointerInput(isLocked, sheet, inPip, seekStepMs) {
+                .pointerInput(isLocked, sheet, inPip, seekStepMs, aspectOverlayVisible) {
                     if (sheet != PlayerSheet.NONE || inPip) return@pointerInput
                     detectTapGestures(
                         onPress = {
@@ -738,7 +767,11 @@ fun VideoPlayerScreen(
                                         delay(
                                             viewConfiguration.doubleTapTimeoutMillis + 40L
                                         )
-                                        controlsVisible = !controlsVisible
+                                        if (aspectOverlayVisible) {
+                                            aspectOverlayVisible = false
+                                        } else {
+                                            controlsVisible = !controlsVisible
+                                        }
                                     }
                                 }
                             }
@@ -819,10 +852,16 @@ fun VideoPlayerScreen(
                     onBack()
                 },
                 onSubtitles = { sheet = PlayerSheet.SUBTITLES },
-                onCycleAspect = {
-                    val mode = controller.cycleAspect()
+                aspectOverlayVisible = aspectOverlayVisible,
+                onAspect = {
+                    aspectOverlayVisible = !aspectOverlayVisible
+                    bumpControls()
+                },
+                onSelectAspect = { mode ->
+                    controller.setAspect(mode)
                     panX = 0f
                     panY = 0f
+                    aspectOverlayVisible = false
                     showHud(mode.label)
                     bumpControls()
                 },
@@ -1204,7 +1243,9 @@ private fun PlayerOverlay(
     subtitlesOn: Boolean,
     onBack: () -> Unit,
     onSubtitles: () -> Unit,
-    onCycleAspect: () -> Unit,
+    aspectOverlayVisible: Boolean,
+    onAspect: () -> Unit,
+    onSelectAspect: (AspectMode) -> Unit,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
@@ -1297,6 +1338,60 @@ private fun PlayerOverlay(
                 .navigationBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 10.dp)
         ) {
+            // On-screen aspect-ratio picker, directly above the controls
+            // while the video plays (not buried in the More sheet).
+            AnimatedVisibility(
+                visible = aspectOverlayVisible,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .wrapContentWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .clip(RoundedCornerShape(24.dp))
+                            .background(Color(0xCC16161D))
+                            .border(
+                                1.dp, Color.White.copy(alpha = 0.22f),
+                                RoundedCornerShape(24.dp)
+                            )
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        AspectMode.entries.forEach { mode ->
+                            val selected = controller.aspect == mode
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (selected) MuviOrange
+                                        else Color.White.copy(alpha = 0.10f)
+                                    )
+                                    .clickable { onSelectAspect(mode) }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp)
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) {
+                                            FontWeight.Bold
+                                        } else {
+                                            FontWeight.Medium
+                                        }
+                                    ),
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -1364,10 +1459,16 @@ private fun PlayerOverlay(
                     OverlayIconButton(
                         icon = Icons.Outlined.AspectRatio,
                         description = "Aspect ratio: ${controller.aspect.label}",
-                        tint = overlayFg,
+                        tint = if (aspectOverlayVisible ||
+                            controller.aspect != AspectMode.FIT
+                        ) {
+                            MuviOrange
+                        } else {
+                            overlayFg
+                        },
                         iconSize = iconSize,
                         modifier = Modifier.weight(1f),
-                        onClick = onCycleAspect
+                        onClick = onAspect
                     )
                     if (controller.queue.size > 1) {
                         OverlayIconButton(
