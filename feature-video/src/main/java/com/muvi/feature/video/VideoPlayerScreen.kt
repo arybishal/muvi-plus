@@ -1295,7 +1295,7 @@ private fun PlayerOverlay(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp)
+                .padding(horizontal = 8.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1331,79 +1331,113 @@ private fun PlayerOverlay(
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OverlayIconButton(
-                    icon = if (subtitlesOn) {
-                        Icons.Outlined.Subtitles
-                    } else {
-                        Icons.Outlined.ClosedCaption
-                    },
-                    description = "Subtitles",
-                    tint = if (subtitlesOn) MuviOrange else overlayFg,
-                    onClick = onSubtitles
-                )
-                OverlayIconButton(
-                    icon = Icons.Outlined.AspectRatio,
-                    description = "Aspect ratio: ${controller.aspect.label}",
-                    tint = overlayFg,
-                    onClick = onCycleAspect
-                )
-                if (controller.queue.size > 1) {
-                    OverlayIconButton(
-                        icon = Icons.Filled.SkipPrevious,
-                        description = "Previous video",
-                        tint = overlayFg,
-                        onClick = onPrevious
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                // Centred circular outline play/pause.
-                Box(
+            // Responsive controls row: every icon button gets an equal
+            // weight slot, so the row always fits the screen width
+            // (fixed 48dp buttons overflowed portrait and clipped the
+            // overflow/more button off-screen). Width is capped and
+            // centred in landscape so buttons don't spread too far.
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                val compact = maxWidth < 400.dp
+                val iconSize = if (compact) 22.dp else 24.dp
+                val pauseSize = if (compact) 52.dp else 58.dp
+                Row(
                     modifier = Modifier
-                        .size(58.dp)
-                        .clip(CircleShape)
-                        .background(scrimColor.copy(alpha = 0.25f))
-                        .border(2.dp, overlayFg, CircleShape)
-                        .clickable(onClick = onTogglePlay),
-                    contentAlignment = Alignment.Center
+                        .widthIn(max = 680.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.Center),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        if (controller.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                        contentDescription = if (controller.isPlaying) "Pause" else "Play",
-                        tint = overlayFg,
-                        modifier = Modifier.size(30.dp)
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (controller.queue.size > 1) {
+                    // Equal-weight side groups keep play/pause centred.
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     OverlayIconButton(
-                        icon = Icons.Filled.SkipNext,
-                        description = "Next video",
-                        tint = overlayFg,
-                        onClick = onNext
+                        icon = if (subtitlesOn) {
+                            Icons.Outlined.Subtitles
+                        } else {
+                            Icons.Outlined.ClosedCaption
+                        },
+                        description = "Subtitles",
+                        tint = if (subtitlesOn) MuviOrange else overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onSubtitles
                     )
+                    OverlayIconButton(
+                        icon = Icons.Outlined.AspectRatio,
+                        description = "Aspect ratio: ${controller.aspect.label}",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onCycleAspect
+                    )
+                    if (controller.queue.size > 1) {
+                        OverlayIconButton(
+                            icon = Icons.Filled.SkipPrevious,
+                            description = "Previous video",
+                            tint = overlayFg,
+                            iconSize = iconSize,
+                            modifier = Modifier.weight(1f),
+                            onClick = onPrevious
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    }
+                    // Centred circular outline play/pause.
+                    Box(
+                        modifier = Modifier
+                            .size(pauseSize)
+                            .clip(CircleShape)
+                            .background(scrimColor.copy(alpha = 0.25f))
+                            .border(2.dp, overlayFg, CircleShape)
+                            .clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            if (controller.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                            contentDescription = if (controller.isPlaying) "Pause" else "Play",
+                            tint = overlayFg,
+                            modifier = Modifier.size(30.dp)
+                        )
+                    }
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    if (controller.queue.size > 1) {
+                        OverlayIconButton(
+                            icon = Icons.Filled.SkipNext,
+                            description = "Next video",
+                            tint = overlayFg,
+                            iconSize = iconSize,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNext
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    OverlayIconButton(
+                        icon = Icons.Outlined.ScreenRotation,
+                        description = "Rotate screen (landscape / portrait)",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onRotate
+                    )
+                    OverlayIconButton(
+                        icon = Icons.Outlined.PictureInPictureAlt,
+                        description = "Picture in picture",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onPip
+                    )
+                    OverlayIconButton(
+                        icon = Icons.Filled.MoreVert,
+                        description = "More options",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onOverflow
+                    )
+                    }
                 }
-                OverlayIconButton(
-                    icon = Icons.Outlined.ScreenRotation,
-                    description = "Rotate screen (landscape / portrait)",
-                    tint = overlayFg,
-                    onClick = onRotate
-                )
-                OverlayIconButton(
-                    icon = Icons.Outlined.PictureInPictureAlt,
-                    description = "Picture in picture",
-                    tint = overlayFg,
-                    onClick = onPip
-                )
-                OverlayIconButton(
-                    icon = Icons.Filled.MoreVert,
-                    description = "More options",
-                    tint = overlayFg,
-                    onClick = onOverflow
-                )
             }
         }
     }
@@ -1414,16 +1448,18 @@ private fun OverlayIconButton(
     icon: ImageVector,
     description: String,
     tint: Color = Color.White,
+    iconSize: androidx.compose.ui.unit.Dp = 24.dp,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Box(
-        modifier = Modifier
-            .size(48.dp)
+        modifier = modifier
+            .height(48.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(24.dp))
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))
     }
 }
 
