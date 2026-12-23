@@ -92,6 +92,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import com.muvi.core.common.SortPreferences
+import com.muvi.core.common.naturalNameComparator
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
@@ -120,28 +122,30 @@ private enum class VideoFilter(val label: String) {
 }
 
 private enum class VideoSort(val label: String, val group: String) {
-    NEWEST("Newest first", "Date"),
-    OLDEST("Oldest first", "Date"),
-    NAME_AZ("Name A to Z", "Name"),
-    NAME_ZA("Name Z to A", "Name"),
-    DURATION_DESC("Longest first", "Duration"),
-    DURATION_ASC("Shortest first", "Duration"),
-    SIZE_DESC("Largest first", "Size"),
-    SIZE_ASC("Smallest first", "Size"),
-    FOLDER_AZ("Folder name A to Z", "Folder")
+    NEWEST("Newest", "Date"),
+    OLDEST("Oldest", "Date"),
+    NAME_AZ("Name A–Z", "Name"),
+    NAME_ZA("Name Z–A", "Name"),
+    DURATION_DESC("Longest", "Duration"),
+    DURATION_ASC("Shortest", "Duration"),
+    SIZE_DESC("Largest", "Size"),
+    SIZE_ASC("Smallest", "Size"),
+    FOLDER_AZ("Folder A–Z", "Folder")
 }
 
 private fun List<VideoItem>.applySort(sort: VideoSort): List<VideoItem> = when (sort) {
     VideoSort.NEWEST -> sortedByDescending { it.dateAdded }
     VideoSort.OLDEST -> sortedBy { it.dateAdded }
-    VideoSort.NAME_AZ -> sortedWith(compareBy<VideoItem> { it.title.lowercase() }.thenByDescending { it.dateAdded })
-    VideoSort.NAME_ZA -> sortedWith(compareByDescending<VideoItem> { it.title.lowercase() }.thenByDescending { it.dateAdded })
-    VideoSort.DURATION_DESC -> sortedWith(compareByDescending<VideoItem> { it.durationMs }.thenBy { it.title.lowercase() })
-    VideoSort.DURATION_ASC -> sortedWith(compareBy<VideoItem> { it.durationMs }.thenBy { it.title.lowercase() })
-    VideoSort.SIZE_DESC -> sortedWith(compareByDescending<VideoItem> { it.sizeBytes }.thenBy { it.title.lowercase() })
-    VideoSort.SIZE_ASC -> sortedWith(compareBy<VideoItem> { it.sizeBytes }.thenBy { it.title.lowercase() })
+    // Natural name order so series episodes stay E1, E2, ... E10.
+    VideoSort.NAME_AZ -> sortedWith(naturalNameComparator<VideoItem> { it.title }.thenByDescending { it.dateAdded })
+    VideoSort.NAME_ZA -> sortedWith(naturalNameComparator<VideoItem> { it.title }.reversed().thenByDescending { it.dateAdded })
+    VideoSort.DURATION_DESC -> sortedWith(compareByDescending<VideoItem> { it.durationMs }.then(naturalNameComparator { it.title }))
+    VideoSort.DURATION_ASC -> sortedWith(compareBy<VideoItem> { it.durationMs }.then(naturalNameComparator { it.title }))
+    VideoSort.SIZE_DESC -> sortedWith(compareByDescending<VideoItem> { it.sizeBytes }.then(naturalNameComparator { it.title }))
+    VideoSort.SIZE_ASC -> sortedWith(compareBy<VideoItem> { it.sizeBytes }.then(naturalNameComparator { it.title }))
     VideoSort.FOLDER_AZ -> sortedWith(
-        compareBy<VideoItem> { it.folder.ifBlank { "Device" }.lowercase() }.thenBy { it.title.lowercase() }
+        naturalNameComparator<VideoItem> { it.folder.ifBlank { "Device" } }
+            .then(naturalNameComparator { it.title })
     )
 }
 
@@ -152,7 +156,18 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var items by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var hasPermission by remember { mutableStateOf(context.hasPermission(repository.requiredVideoPermission())) }
     var filter by rememberSaveable { mutableStateOf(VideoFilter.ALL) }
-    var sort by rememberSaveable { mutableStateOf(VideoSort.NEWEST) }
+    // Restored from durable prefs so the chosen sort survives app close /
+    // process death (rememberSaveable alone reset it to Newest).
+    var sort by rememberSaveable {
+        mutableStateOf(
+            VideoSort.valueOf(
+                SortPreferences.load(
+                    context, SortPreferences.KEY_VIDEO_SORT,
+                    VideoSort.entries.map { it.name }.toSet(), VideoSort.NEWEST.name,
+                )
+            )
+        )
+    }
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
@@ -389,7 +404,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     val folders by rememberDerivedBackground(emptyList<Map.Entry<String, List<VideoItem>>>(), items, sort) {
         val grouped = items.groupBy { it.folder.ifBlank { "Device" } }
         when (sort) {
-            VideoSort.NAME_AZ, VideoSort.FOLDER_AZ -> grouped.entries.sortedBy { it.key.lowercase() }
+            VideoSort.NAME_AZ, VideoSort.FOLDER_AZ -> grouped.entries.sortedWith(naturalNameComparator { it.key })
             VideoSort.SIZE_ASC -> grouped.entries.sortedBy { it.value.sumOf { v -> v.sizeBytes } }
             VideoSort.SIZE_DESC -> grouped.entries.sortedByDescending { it.value.sumOf { v -> v.sizeBytes } }
             else -> grouped.entries.sortedByDescending { it.value.size }
@@ -626,7 +641,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     if (sortDialogOpen) {
         SortDialog(
             current = sort,
-            onSelect = { sort = it; sortDialogOpen = false },
+            onSelect = { sort = it; SortPreferences.save(context, SortPreferences.KEY_VIDEO_SORT, it.name); sortDialogOpen = false },
             onDismiss = { sortDialogOpen = false }
         )
     }
@@ -855,7 +870,9 @@ private fun VideoHeader(
             Text(
                 text = if (hasPermission) "$count videos • ${sort.label}" else "Permission needed",
                 style = MaterialTheme.typography.bodySmall,
-                color = MuviColors.TextSecondary
+                color = MuviColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
         IconButton(onClick = onRefresh, enabled = !refreshing) {

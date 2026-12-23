@@ -21,6 +21,11 @@ class MuviApp : Application(), ImageLoaderFactory {
         super.onCreate()
         container = AppContainer(this)
         com.muvi.feature.downloader.engine.DownloadEngineHolder.engine = container.downloads
+        // MKV/HEVC thumbnails the platform retriever cannot decode fall back
+        // to the bundled ffmpeg (bounded + disk-cached by the thumbnail loader).
+        com.muvi.designsystem.components.MuviThumbnailFallback.extractor = { ctx, uri, size ->
+            com.muvi.feature.downloader.engine.FfmpegThumbnail.extract(ctx, uri, size)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

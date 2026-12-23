@@ -242,28 +242,27 @@ fun DownloadsScreen(
     }
     val reading = preview is PreviewState.Inspecting
 
-    LazyColumn(
-        state = listState,
+    // Fixed top section (title, paste box, quality chips, Download button, filter tabs)
+    // stays put like Videos/Library; only the downloads list below scrolls.
+    Column(
         modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        item {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Downloads", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        "Paste a link from YouTube, TikTok, Instagram and more",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+        Column(
+            modifier = Modifier.fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column {
+                Text("Downloads", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                Text(
+                    "Paste a link from YouTube, TikTok, Instagram and more",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-        }
 
-        // Engine status: visible while checking/updating or after an update failure.
-        if (engineState.phase != "ready" || engineState.updateError != null) {
-            item {
+            // Engine status: visible while checking/updating or after an update failure.
+            if (engineState.phase != "ready" || engineState.updateError != null) {
                 Surface(
                     color = if (engineState.phase == "error") {
                         MaterialTheme.colorScheme.errorContainer
@@ -295,9 +294,7 @@ fun DownloadsScreen(
                     }
                 }
             }
-        }
 
-        item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = draft,
@@ -367,11 +364,9 @@ fun DownloadsScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-        }
 
-        (preview as? PreviewState.Failed)?.let { failed ->
-            if (!reviewOpen) {
-                item {
+            (preview as? PreviewState.Failed)?.let { failed ->
+                if (!reviewOpen) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer,
                         shape = RoundedCornerShape(14.dp),
@@ -395,9 +390,7 @@ fun DownloadsScreen(
                     }
                 }
             }
-        }
 
-        item {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -419,10 +412,16 @@ fun DownloadsScreen(
                     )
                 }
             }
+
+            FilterPills(selected = filter, onSelect = { filter = it })
         }
 
-        item { FilterPills(selected = filter, onSelect = { filter = it }) }
-
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 96.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
         when (filter) {
             DownloadFilter.ALL -> {
                 if (jobs.isEmpty()) {
@@ -477,6 +476,8 @@ fun DownloadsScreen(
                 }
             }
         }
+    }
+
     }
 
     if (reviewOpen) {

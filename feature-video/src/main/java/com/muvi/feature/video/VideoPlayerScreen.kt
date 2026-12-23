@@ -351,14 +351,19 @@ fun VideoPlayerScreen(
             .setAspectRatio(Rational((ratio * 100).toInt().coerceAtLeast(1), 100))
             .setActions(actions)
         if (Build.VERSION.SDK_INT >= 31) {
-            // Auto-enter PiP on Home unless background play is preferred.
-            builder.setAutoEnterEnabled(!controller.backgroundPlay)
+            // Auto-enter PiP on Home ONLY while a video is actually playing
+            // in this player. (Previously auto-enter stayed armed after
+            // leaving the player, so Home from the folder list shrank the
+            // whole app UI into a PiP window with no video.)
+            builder.setAutoEnterEnabled(
+                controller.isPlaying && controller.item != null && !controller.backgroundPlay
+            )
         }
         return builder.build()
     }
 
     // Keep PiP actions / auto-enter in sync with playback state.
-    LaunchedEffect(controller.isPlaying, controller.backgroundPlay, controller.queue.size) {
+    LaunchedEffect(controller.isPlaying, controller.backgroundPlay, controller.queue.size, controller.item?.id) {
         if (Build.VERSION.SDK_INT >= 26) {
             buildPipParams()?.let { params ->
                 runCatching { activity?.setPictureInPictureParams(params) }
@@ -366,7 +371,23 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Leaving the player must disarm auto-enter PiP completely, so Home
+    // from Downloads/Videos/Folders/Library never enters PiP.
+    DisposableEffect(activity) {
+        onDispose {
+            if (Build.VERSION.SDK_INT >= 31) {
+                runCatching {
+                    activity?.setPictureInPictureParams(
+                        PictureInPictureParams.Builder().setAutoEnterEnabled(false).build()
+                    )
+                }
+            }
+        }
+    }
+
     fun enterPip() {
+        // Manual PiP only while a video is actually playing.
+        if (!controller.isPlaying || controller.item == null) return
         if (Build.VERSION.SDK_INT < 26) {
             Toast.makeText(context, "Picture-in-picture needs Android 8 or newer", Toast.LENGTH_SHORT).show()
             return

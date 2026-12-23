@@ -58,6 +58,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.muvi.core.common.SortPreferences
+import com.muvi.core.common.naturalNameComparator
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.model.LibraryItem
 import com.muvi.core.model.MediaKind
@@ -113,7 +115,17 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<LibraryItem>>(emptyList()) }
     var filter by rememberSaveable { mutableStateOf(LibraryFilter.ALL) }
-    var sort by rememberSaveable { mutableStateOf(LibrarySort.RECENT) }
+    // Restored from durable prefs so the chosen sort survives app close.
+    var sort by rememberSaveable {
+        mutableStateOf(
+            LibrarySort.valueOf(
+                SortPreferences.load(
+                    context, SortPreferences.KEY_LIBRARY_SORT,
+                    LibrarySort.entries.map { it.name }.toSet(), LibrarySort.RECENT.name,
+                )
+            )
+        )
+    }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
@@ -152,7 +164,7 @@ fun LibraryScreen(
         }
         when (sort) {
             LibrarySort.RECENT -> searched.sortedByDescending { it.dateAdded }
-            LibrarySort.NAME -> searched.sortedBy { it.title.lowercase() }
+            LibrarySort.NAME -> searched.sortedWith(naturalNameComparator { it.title })
             LibrarySort.SIZE -> searched.sortedByDescending { it.sizeBytes }
         }
     }
@@ -251,7 +263,10 @@ fun LibraryScreen(
                     sortLabel = sort.label,
                     searchOpen = showSearch,
                     onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
-                    onCycleSort = { sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size] },
+                    onCycleSort = {
+                        sort = LibrarySort.entries[(sort.ordinal + 1) % LibrarySort.entries.size]
+                        SortPreferences.save(context, SortPreferences.KEY_LIBRARY_SORT, sort.name)
+                    },
                 )
             }
 

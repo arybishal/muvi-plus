@@ -7,6 +7,7 @@ import android.os.Environment
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
@@ -181,12 +182,19 @@ fun SettingsScreen(
             }
     }
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
-        verticalArrangement = Arrangement.spacedBy(MuviSpacing.md),
-    ) {
-        item(key = "topbar", contentType = "header") { MuviTopBar("Settings", "Appearance, downloads, playback and more") }
+    // Fixed top bar like Videos/Library; only the settings list below scrolls.
+    Column(modifier = modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier.fillMaxWidth()
+                .padding(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
+        ) {
+            MuviTopBar("Settings", "Appearance, downloads, playback and more")
+        }
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(MuviSpacing.md),
+        ) {
 
         // ---------- Appearance ----------
         item(key = "header-Appearance", contentType = "header") { MuviSectionHeader("Appearance") }
@@ -556,6 +564,7 @@ fun SettingsScreen(
         }
 
         item(key = "bottom-spacer", contentType = "spacer") { Spacer(Modifier.height(24.dp)) }
+        }
     }
 
     if (showClearHistoryConfirm) {
