@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 
 package com.muvi.feature.video
 
@@ -17,6 +17,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -31,6 +33,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -183,6 +189,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var deletingFolder by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
     var deleting by remember { mutableStateOf<List<VideoItem>?>(null) }
     var pendingRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var initialLoadDone by remember { mutableStateOf(false) }
 
     // One back press = one step back. Without this the system back pops the
     // whole Videos tab to the Downloads home, even from inside a folder.
@@ -381,6 +388,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         // Show the stored rows immediately, then rescan the device on a worker thread.
         items = repository.videos()
         if (hasPermission) items = repository.scanVideos()
+        initialLoadDone = true
     }
 
     val filtered by rememberDerivedBackground(
@@ -429,8 +437,17 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     val selectedVideos = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
     val isListFilter = filter == VideoFilter.ALL || filter == VideoFilter.CONTINUE ||
         filter == VideoFilter.HISTORY || filter == VideoFilter.FOLDERS
-    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank() && sort == VideoSort.NEWEST && !selectionMode
+    // Hero tile shows on All whatever the saved sort is — gating it on
+    // Newest made it vanish once sort-by-name persisted.
+    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank() && !selectionMode
     val listBottomSpace = if (selectionMode) 148.dp else 76.dp
+    // One shared LazyColumn state carried the scroll offset across tabs
+    // (Continue -> Folders -> back landed mid-list). A fresh state per
+    // tab/folder starts each at the top; the folder list keeps its own
+    // state so Back from a folder returns to the same place.
+    val listState = remember(filter, selectedFolder) { LazyListState() }
+    val gridState = remember(filter, selectedFolder) { LazyGridState() }
+    val folderListState = rememberLazyListState()
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -510,9 +527,32 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
             when {
                 filter == VideoFilter.FOLDERS && selectedFolder == null -> FolderList(
                     folders = folders,
+                    state = folderListState,
+                    loading = !initialLoadDone,
                     onPick = { selectedFolder = it },
                     onOptions = { name, list -> folderOptions = name to list }
                 )
+
+                filtered.isEmpty() && (!initialLoadDone ||
+                    (items.isNotEmpty() && query.isBlank() && filter == VideoFilter.ALL)) ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(MuviSpacing.lg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            androidx.compose.material3.CircularProgressIndicator(
+                                modifier = Modifier.size(28.dp),
+                                strokeWidth = 3.dp,
+                                color = MuviColors.Accent
+                            )
+                            Spacer(Modifier.height(MuviSpacing.sm))
+                            Text(
+                                text = "Loading videos…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MuviColors.TextSecondary
+                            )
+                        }
+                    }
 
                 filtered.isEmpty() -> Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
                     MuviSurfaceCard {
@@ -529,6 +569,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 }
 
                 gridMode -> LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(minSize = 158.dp),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
@@ -544,7 +585,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             )
                         }
                     }
-                    items(filtered, key = { it.id }) { video ->
+                    items(filtered, key = { it.id }, contentType = { "video" }) { video ->
                         VideoPosterCard(
                             video = video,
                             selected = video.id in selectedIds,
@@ -560,6 +601,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 }
 
                 else -> LazyColumn(
+                    state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
@@ -574,7 +616,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                         }
                     }
                     if (isBrowsingAll && hero != null) {
-                        item {
+                        item(key = "continue-hero", contentType = "hero") {
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
                         }
                     }
@@ -620,7 +662,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             )
                         }
                     }
-                    items(filtered, key = { it.id }) { video ->
+                    items(filtered, key = { it.id }, contentType = { "video" }) { video ->
                         VideoListItem(
                             video = video,
                             selected = video.id in selectedIds,
@@ -878,7 +920,7 @@ private fun VideoHeader(
                 color = MuviColors.TextPrimary
             )
             Text(
-                text = if (hasPermission) "$count videos • ${sort.label}" else "Permission needed",
+                text = if (hasPermission) "$count • ${sort.label}" else "Permission needed",
                 style = MaterialTheme.typography.bodySmall,
                 color = MuviColors.TextSecondary,
                 maxLines = 1,
@@ -1048,12 +1090,19 @@ private fun FilterRow(
     onSelect: (VideoFilter) -> Unit,
     onClearFolder: () -> Unit
 ) {
+    val rowState = rememberLazyListState()
+    LaunchedEffect(filter, selectedFolder) {
+        // Keep the selected chip on screen (Folders/Network sit off-edge).
+        val index = VideoFilter.entries.indexOf(filter)
+        if (index >= 0) rowState.animateScrollToItem(index)
+    }
     LazyRow(
+        state = rowState,
         modifier = Modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = MuviSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
     ) {
-        items(VideoFilter.entries) { f ->
+        items(VideoFilter.entries, key = { it.name }) { f ->
             MuviFilterChip(label = f.label, selected = filter == f, onClick = { onSelect(f) })
         }
         if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
@@ -1208,10 +1257,13 @@ private fun VideoShelfCard(
 @Composable
 private fun FolderList(
     folders: List<Map.Entry<String, List<VideoItem>>>,
+    state: LazyListState,
+    loading: Boolean,
     onPick: (String) -> Unit,
     onOptions: (String, List<VideoItem>) -> Unit
 ) {
     LazyColumn(
+        state = state,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
         verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
@@ -1219,11 +1271,15 @@ private fun FolderList(
         if (folders.isEmpty()) {
             item {
                 MuviSurfaceCard {
-                    MuviEmptyState(Icons.Outlined.Folder, "No folders", "Scan local videos to browse by folder.")
+                    if (loading) {
+                        MuviEmptyState(Icons.Outlined.Folder, "Loading folders…", "Scanning your videos.")
+                    } else {
+                        MuviEmptyState(Icons.Outlined.Folder, "No folders", "Scan local videos to browse by folder.")
+                    }
                 }
             }
         } else {
-            items(folders, key = { it.key }) { (folderName, list) ->
+            items(folders, key = { it.key }, contentType = { "folder" }) { (folderName, list) ->
                 MuviSurfaceCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1318,7 +1374,10 @@ private fun VideoListItem(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     if (video.durationMs > 0L) VideoInfoPill(formatDuration(video.durationMs))
                     if (video.sizeBytes > 0L) VideoInfoPill(formatSize(video.sizeBytes))
                     if (video.positionMs > 10_000L) {
