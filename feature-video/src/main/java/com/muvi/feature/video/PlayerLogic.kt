@@ -1,5 +1,6 @@
 package com.muvi.feature.video
 
+import com.muvi.core.model.VideoItem
 import java.net.URLDecoder
 import kotlin.math.abs
 
@@ -153,3 +154,25 @@ internal fun delayLabel(delayMs: Long): String = when {
     abs(delayMs) >= 1000L -> "%s%.2fs".format(if (delayMs > 0) "+" else "-", abs(delayMs) / 1000f)
     else -> "%s%dms".format(if (delayMs > 0) "+" else "-", abs(delayMs))
 }
+
+/**
+ * Continue Watching eligibility: watched more than a few seconds and not
+ * finished (last 10s or past 95% counts as finished and drops out).
+ */
+internal fun isContinueWatching(positionMs: Long, durationMs: Long, durationSeenMs: Long = 0L): Boolean {
+    if (positionMs <= 3_000L) return false
+    val dur = durationMs.takeIf { it > 0L } ?: durationSeenMs
+    if (dur <= 0L) return true
+    return positionMs < dur - 10_000L && positionMs < dur * 95L / 100L
+}
+
+/**
+ * Continue Watching order: most recently watched first, whichever screen
+ * playback started from. Ties/legacy rows fall back to date added.
+ * Deduped per video, capped.
+ */
+internal fun continueWatchingOrder(items: List<VideoItem>, cap: Int = 20): List<VideoItem> =
+    items.filter { isContinueWatching(it.positionMs, it.durationMs, it.durationSeenMs) }
+        .sortedWith(compareByDescending<VideoItem> { it.lastPlayedAt }.thenByDescending { it.dateAdded })
+        .distinctBy { it.id }
+        .take(cap)

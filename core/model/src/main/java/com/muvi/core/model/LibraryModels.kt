@@ -20,6 +20,8 @@ data class VideoItem(
     val mimeType: String? = null,
     val positionMs: Long = 0L,
     val durationSeenMs: Long = 0L,
+    /** Epoch ms of the most recent playback; 0 = never watched. Drives Continue Watching order. */
+    val lastPlayedAt: Long = 0L,
 )
 
 data class MusicItem(

@@ -1510,11 +1510,20 @@ internal class PlayerController(
 
     fun saveProgress() {
         val current = item ?: return
-        if (isExternalItem) return
         val pos = player.time.coerceAtLeast(0L)
         val dur = player.length.takeIf { it > 0L } ?: current.durationMs
+        if (pos <= 0L) return
         ioScope.launch {
-            runCatching { repository.saveVideoProgress(current.id, pos, dur) }
+            runCatching {
+                // Every entry point records history: library/folder/download/
+                // playlist/network rows update in place; external URIs get a row
+                // so they also appear in Continue Watching, most recent first.
+                if (isExternalItem) {
+                    repository.recordExternalVideoProgress(current.title, current.uri, pos, dur)
+                } else {
+                    repository.saveVideoProgress(current.id, pos, dur)
+                }
+            }
         }
     }
 

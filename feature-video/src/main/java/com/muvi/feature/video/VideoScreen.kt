@@ -398,7 +398,15 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         val searched = if (query.isBlank()) base else base.filter {
             it.title.contains(query, ignoreCase = true) || it.folder.contains(query, ignoreCase = true)
         }
-        searched.applySort(sort)
+        // Continue Watching / History are always most-recently-watched first,
+        // independent of the library sort choice.
+        if (filter == VideoFilter.CONTINUE || filter == VideoFilter.HISTORY) {
+            searched.sortedWith(
+                compareByDescending<VideoItem> { it.lastPlayedAt }.thenByDescending { it.dateAdded },
+            )
+        } else {
+            searched.applySort(sort)
+        }
     }
 
     val folders by rememberDerivedBackground(emptyList<Map.Entry<String, List<VideoItem>>>(), items, sort) {
@@ -412,7 +420,9 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     }
 
     val continueWatching by rememberDerivedBackground(emptyList<VideoItem>(), items) {
-        items.filter { isInProgress(it) }.sortedByDescending { it.dateAdded }
+        // Most recently watched first — not newest file. Watching from a
+        // folder (or anywhere) stamps lastPlayedAt, so it leads here.
+        continueWatchingOrder(items)
     }
     val hero = continueWatching.firstOrNull() ?: items.maxByOrNull { it.dateAdded }
     val recentlyAdded = remember(items) { items.sortedByDescending { it.dateAdded }.take(10) }
@@ -1436,11 +1446,8 @@ private fun VideoThumbnailBox(video: VideoItem, progress: Float?, modifier: Modi
     )
 }
 
-private fun isInProgress(video: VideoItem): Boolean {
-    if (video.positionMs <= 10_000L) return false
-    val dur = video.durationMs.takeIf { it > 0L } ?: video.durationSeenMs
-    return dur <= 0L || video.positionMs < dur - 10_000L
-}
+private fun isInProgress(video: VideoItem): Boolean =
+    isContinueWatching(video.positionMs, video.durationMs, video.durationSeenMs)
 
 private fun resumeFraction(video: VideoItem): Float? {
     if (video.positionMs <= 10_000L) return null

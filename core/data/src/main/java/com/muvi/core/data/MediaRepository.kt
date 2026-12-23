@@ -44,6 +44,8 @@ class MediaRepository(context: Context) {
     suspend fun video(id: String): VideoItem? = db.video(id)
     suspend fun library(): List<LibraryItem> = db.library()
     suspend fun saveVideoProgress(id: String, positionMs: Long, durationMs: Long) = db.saveVideoProgress(id, positionMs, durationMs)
+    suspend fun recordExternalVideoProgress(title: String, uri: String, positionMs: Long, durationMs: Long) =
+        db.recordExternalVideoProgress(title, uri, positionMs, durationMs)
 
     /**
      * Scans the device on an IO thread and writes all rows in one transaction.
@@ -56,7 +58,7 @@ class MediaRepository(context: Context) {
         val scanned = scanner.scanVideos(verifyFiles = true)
         val scannedUris = scanned.map { it.uri }.toSet()
         // Drop video rows whose file is gone (deleted in a file manager app).
-        db.videos().forEach { video ->
+        db.videos().filterNot { it.id.startsWith("ext:") }.forEach { video ->
             val uri = Uri.parse(video.uri)
             val missing = when (uri.scheme?.lowercase()) {
                 ContentResolver.SCHEME_CONTENT -> video.uri !in scannedUris

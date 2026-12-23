@@ -140,4 +140,30 @@ class PlayerLogicTest {
         assertEquals(2, nextPlaybackAttempt(1))
         assertEquals(null, nextPlaybackAttempt(2))
     }
+
+    @Test
+    fun `continue watching is most recently watched first, not newest file`() {
+        fun v(id: String, added: Long, played: Long, pos: Long = 60_000L, dur: Long = 3_600_000L) =
+            com.muvi.core.model.VideoItem(
+                id = id, title = id, uri = "file:///$id", durationMs = dur,
+                dateAdded = added, positionMs = pos, lastPlayedAt = played,
+            )
+        val oldFileWatchedLast = v("folder-movie", added = 100L, played = 9_000L)
+        val newFileWatchedEarlier = v("front-movie", added = 5_000L, played = 1_000L)
+        val finished = v("finished", added = 6_000L, played = 10_000L, pos = 3_599_000L)
+        val barelyStarted = v("barely", added = 7_000L, played = 11_000L, pos = 2_000L)
+        val ordered = continueWatchingOrder(
+            listOf(newFileWatchedEarlier, finished, oldFileWatchedLast, barelyStarted, oldFileWatchedLast),
+        )
+        assertEquals(listOf("folder-movie", "front-movie"), ordered.map { it.id })
+    }
+
+    @Test
+    fun `continue watching eligibility thresholds`() {
+        assertFalse(isContinueWatching(3_000L, 3_600_000L))
+        assertTrue(isContinueWatching(3_001L, 3_600_000L))
+        assertFalse(isContinueWatching(3_595_000L, 3_600_000L)) // last 10s
+        assertFalse(isContinueWatching(570_000L, 600_000L)) // 95%
+        assertTrue(isContinueWatching(60_000L, 0L)) // unknown duration
+    }
 }

@@ -15,13 +15,14 @@ import com.muvi.core.model.VideoItem
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
+class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 10) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE media_items(
             id TEXT PRIMARY KEY, type TEXT NOT NULL, source TEXT NOT NULL, title TEXT NOT NULL,
             uri TEXT NOT NULL UNIQUE, mime TEXT, size INTEGER NOT NULL, duration INTEGER NOT NULL,
             date_added INTEGER NOT NULL, folder TEXT, artist TEXT, album TEXT, genre TEXT,
-            position_ms INTEGER NOT NULL DEFAULT 0, duration_seen_ms INTEGER NOT NULL DEFAULT 0
+            position_ms INTEGER NOT NULL DEFAULT 0, duration_seen_ms INTEGER NOT NULL DEFAULT 0,
+            last_played_at INTEGER NOT NULL DEFAULT 0
         )""")
         db.execSQL("""CREATE TABLE downloads(
             id TEXT PRIMARY KEY, source_url TEXT NOT NULL, file_name TEXT NOT NULL, state TEXT NOT NULL,
@@ -98,6 +99,13 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
                         WHERE p2.playlist_id = playlist_items.playlist_id AND p2.added_at > playlist_items.added_at)""".trimIndent(),
                 )
             }
+        }
+        if (oldVersion < 10) {
+            runCatching { db.execSQL("ALTER TABLE media_items ADD COLUMN last_played_at INTEGER NOT NULL DEFAULT 0") }
+            // Preserve existing Continue Watching order as best we can: rows with
+            // saved progress were watched sometime after they were added.
+            runCatching { db.execSQL("UPDATE media_items SET last_played_at=date_added WHERE position_ms>0 AND last_played_at=0") }
+            runCatching { db.execSQL("CREATE INDEX IF NOT EXISTS idx_media_last_played ON media_items(type, last_played_at DESC)") }
         }
         if (oldVersion < 9) {
             // The Library tab sorts every media row by date. Without this index that is a full scan.
@@ -241,18 +249,46 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
     }
 
     suspend fun videos(): List<VideoItem> = withContext(Dispatchers.IO) {
-        readableDatabase.rawQuery("SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms FROM media_items WHERE type='VIDEO' ORDER BY date_added DESC", null).use { c ->
-            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9))) }
+        readableDatabase.rawQuery("SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms,last_played_at FROM media_items WHERE type='VIDEO' ORDER BY date_added DESC", null).use { c ->
+            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10))) }
         }
     }
     suspend fun video(id: String): VideoItem? = withContext(Dispatchers.IO) {
-        readableDatabase.rawQuery("SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms FROM media_items WHERE id=? LIMIT 1", arrayOf(id)).use { c ->
-            if (c.moveToFirst()) VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9)) else null
+        readableDatabase.rawQuery("SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms,last_played_at FROM media_items WHERE id=? LIMIT 1", arrayOf(id)).use { c ->
+            if (c.moveToFirst()) VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10)) else null
         }
     }
     suspend fun saveVideoProgress(id: String, positionMs: Long, durationMs: Long) = withContext(Dispatchers.IO) {
-        writableDatabase.execSQL("UPDATE media_items SET position_ms=?, duration_seen_ms=? WHERE id=?", arrayOf<Any?>(positionMs, durationMs, id))
+        // Stamp last_played_at on every real playback save so Continue Watching
+        // orders by most-recently-watched, whichever screen playback started from.
+        // A 0 position (restart) keeps the previous stamp.
+        writableDatabase.execSQL(
+            "UPDATE media_items SET position_ms=?, duration_seen_ms=?, " +
+                "last_played_at=CASE WHEN ?>0 THEN ? ELSE last_played_at END WHERE id=?",
+            arrayOf<Any?>(positionMs, durationMs, positionMs, System.currentTimeMillis(), id),
+        )
     }
+
+    /**
+     * Records playback of a video opened from outside the library (file manager
+     * intent, Downloads fallback) so it also lands in Continue Watching.
+     * Reuses the existing row when the URI is already known.
+     */
+    suspend fun recordExternalVideoProgress(title: String, uri: String, positionMs: Long, durationMs: Long) =
+        withContext(Dispatchers.IO) {
+            val existing = readableDatabase.rawQuery(
+                "SELECT id FROM media_items WHERE uri=? LIMIT 1", arrayOf(uri),
+            ).use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            val id = existing ?: "ext:${uri.hashCode().toUInt().toString(16)}"
+            if (existing == null) {
+                writableDatabase.insertWithOnConflict("media_items", null, ContentValues().apply {
+                    put("id", id); put("type", MediaKind.VIDEO.name); put("source", SourceType.IMPORTED.name)
+                    put("title", title); put("uri", uri); put("size", 0L); put("duration", durationMs)
+                    put("date_added", System.currentTimeMillis()); put("folder", "Device")
+                }, SQLiteDatabase.CONFLICT_IGNORE)
+            }
+            saveVideoProgress(id, positionMs, durationMs)
+        }
     /** Updates the title of a video row, and its URI when the file was moved by a rename. */
     suspend fun renameVideo(id: String, title: String, uri: String? = null) = withContext(Dispatchers.IO) {
         if (uri != null) {
@@ -414,11 +450,11 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
 
     suspend fun streams(): List<VideoItem> = withContext(Dispatchers.IO) {
         readableDatabase.rawQuery(
-            "SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms " +
+            "SELECT id,title,uri,duration,size,date_added,folder,mime,position_ms,duration_seen_ms,last_played_at " +
                 "FROM media_items WHERE type='VIDEO' AND folder=? ORDER BY date_added DESC",
             arrayOf(STREAM_FOLDER)
         ).use { c ->
-            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9))) }
+            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10))) }
         }
     }
 
@@ -531,12 +567,12 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 9) {
 
     suspend fun videoPlaylistItems(playlistId: String): List<VideoItem> = withContext(Dispatchers.IO) {
         readableDatabase.rawQuery(
-            """SELECT m.id,m.title,m.uri,m.duration,m.size,m.date_added,m.folder,m.mime,m.position_ms,m.duration_seen_ms
+            """SELECT m.id,m.title,m.uri,m.duration,m.size,m.date_added,m.folder,m.mime,m.position_ms,m.duration_seen_ms,m.last_played_at
                FROM video_playlist_items i JOIN media_items m ON m.id = i.video_id
                WHERE i.playlist_id=? ORDER BY i.position ASC""".trimIndent(),
             arrayOf(playlistId)
         ).use { c ->
-            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9))) }
+            buildList { while (c.moveToNext()) add(VideoItem(c.getString(0), c.getString(1), c.getString(2), c.getLong(3), c.getLong(4), c.getLong(5), c.getString(6) ?: "", c.getString(7), c.getLong(8), c.getLong(9), c.getLong(10))) }
         }
     }
 
