@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.muvi.feature.video
 
 import android.app.Activity
@@ -34,6 +36,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -716,8 +719,11 @@ fun VideoPlayerScreen(
                             when (mode) {
                                 1 -> {
                                     change.consume()
-                                    val deltaMs = (totalX / size.width *
-                                        controller.durationMs.toFloat()).toLong()
+                                    // Controlled mapping: full-width swipe is
+                                    // ~90s max, not the whole movie.
+                                    val deltaMs = swipeSeekDeltaMs(
+                                        totalX, size.width, controller.durationMs
+                                    )
                                     seekPreviewMs = clampSeekTarget(
                                         seekStartMs + deltaMs, controller.durationMs
                                     )
@@ -875,6 +881,16 @@ fun VideoPlayerScreen(
                 onSubtitles = { sheet = PlayerSheet.SUBTITLES },
                 aspectOverlayVisible = aspectOverlayVisible,
                 onAspect = {
+                    // Tap cycles straight to the next mode + HUD label;
+                    // no options popup. Long-press opens the chip picker.
+                    val mode = controller.cycleAspect()
+                    panX = 0f
+                    panY = 0f
+                    aspectOverlayVisible = false
+                    showHud(mode.label)
+                    bumpControls()
+                },
+                onAspectLongPress = {
                     aspectOverlayVisible = !aspectOverlayVisible
                     bumpControls()
                 },
@@ -1266,6 +1282,7 @@ private fun PlayerOverlay(
     onSubtitles: () -> Unit,
     aspectOverlayVisible: Boolean,
     onAspect: () -> Unit,
+    onAspectLongPress: () -> Unit,
     onSelectAspect: (AspectMode) -> Unit,
     onTogglePlay: () -> Unit,
     onPrevious: () -> Unit,
@@ -1489,7 +1506,8 @@ private fun PlayerOverlay(
                         },
                         iconSize = iconSize,
                         modifier = Modifier.weight(1f),
-                        onClick = onAspect
+                        onClick = onAspect,
+                        onLongClick = onAspectLongPress
                     )
                     if (controller.queue.size > 1) {
                         OverlayIconButton(
@@ -1572,13 +1590,20 @@ private fun OverlayIconButton(
     tint: Color = Color.White,
     iconSize: androidx.compose.ui.unit.Dp = 24.dp,
     modifier: Modifier = Modifier,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     Box(
         modifier = modifier
             .height(48.dp)
             .clip(CircleShape)
-            .clickable(onClick = onClick),
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(iconSize))

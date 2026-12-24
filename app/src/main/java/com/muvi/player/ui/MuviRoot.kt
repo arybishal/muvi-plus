@@ -2,9 +2,12 @@ package com.muvi.player.ui
 
 import android.net.Uri
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -226,10 +229,15 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
+        // Liquid Glass capsule: translucent, specular border, soft shadow.
         Surface(
             shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.96f),
-            shadowElevation = if (reduced) 0.dp else 12.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.82f),
+            border = BorderStroke(
+                1.dp,
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+            ),
+            shadowElevation = if (reduced) 0.dp else 16.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -248,9 +256,14 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                         animationSpec = tween(if (reduced) 0 else 180),
                         label = "navTint"
                     )
+                    val weight by animateFloatAsState(
+                        targetValue = if (selected) 1.7f else 1f,
+                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+                        label = "navWeight"
+                    )
                     Row(
                         modifier = Modifier
-                            .weight(if (selected) 1.7f else 1f)
+                            .weight(weight)
                             .height(48.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(

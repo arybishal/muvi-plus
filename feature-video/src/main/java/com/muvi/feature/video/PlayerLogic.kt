@@ -66,6 +66,26 @@ internal class SeekAccumulator(
     }
 }
 
+/**
+ * Horizontal swipe-seek mapping. The old mapping was
+ * dragFraction * duration, so a full-width swipe jumped the whole movie
+ * (a small drag on a 1-hour file jumped many minutes). Now a full-width
+ * swipe seeks at most ~90s on long videos, proportionally less on short
+ * ones (15% of duration), with a dead zone so tiny accidental movement
+ * seeks nothing. Preview only; the seek applies on release.
+ */
+internal fun swipeSeekDeltaMs(dragPx: Float, widthPx: Int, durationMs: Long): Long {
+    if (widthPx <= 0 || durationMs <= 0L) return 0L
+    val fraction = dragPx / widthPx.toFloat()
+    val deadZone = 0.03f
+    val magnitude = abs(fraction)
+    if (magnitude <= deadZone) return 0L
+    val effective = ((magnitude - deadZone) / (1f - deadZone)).coerceIn(0f, 1f)
+    val maxSeekMs = minOf(90_000L, (durationMs * 15L / 100L).coerceAtLeast(1_000L))
+    val delta = (effective * maxSeekMs).toLong()
+    return if (fraction < 0f) -delta else delta
+}
+
 internal enum class QueueLoop { OFF, ONE, ALL }
 
 /**

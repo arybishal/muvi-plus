@@ -203,7 +203,7 @@ fun SettingsScreen(
                 ChoiceRow(
                     icon = Icons.Outlined.DarkMode,
                     title = "Theme",
-                    subtitle = "System follows your phone theme; AMOLED is true black.",
+                    subtitle = "System follows your phone theme. Dark is cinema black with orange; AMOLED is true black.",
                     options = THEME_OPTIONS,
                     selected = themeMode,
                     onSelect = { scope.launch { prefs.setThemeMode(it) } },
@@ -213,7 +213,7 @@ fun SettingsScreen(
                     icon = Icons.Outlined.ColorLens,
                     title = "Dynamic color",
                     subtitle = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        "Use wallpaper colors instead of MUVI orange."
+                        "Use wallpaper colors in light mode. Dark stays cinema black/orange."
                     } else {
                         "Needs Android 12 or newer."
                     },

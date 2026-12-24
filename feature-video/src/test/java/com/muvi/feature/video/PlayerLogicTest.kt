@@ -61,6 +61,21 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun `swipe seek is controlled not whole movie`() {
+        val hour = 3_600_000L
+        // Dead zone: tiny accidental movement seeks nothing.
+        assertEquals(0L, swipeSeekDeltaMs(20f, 1000, hour))
+        // Small swipe (~10% width) = a few seconds, not many minutes.
+        val small = swipeSeekDeltaMs(100f, 1000, hour)
+        assertTrue(small in 1_000L..10_000L)
+        // Full-width swipe caps at ~90s even on a 1-hour video.
+        assertEquals(90_000L, swipeSeekDeltaMs(1000f, 1000, hour))
+        assertEquals(-90_000L, swipeSeekDeltaMs(-1000f, 1000, hour))
+        // Short video: proportionally less (15% of 2 minutes = 18s).
+        assertEquals(18_000L, swipeSeekDeltaMs(1000f, 1000, 120_000L))
+    }
+
+    @Test
     fun `double tap step follows settings seconds`() {
         val acc = SeekAccumulator(stepMs = 30_000L)
         assertEquals(30_000L, acc.onDoubleTap(forward = true, nowMs = 0L))

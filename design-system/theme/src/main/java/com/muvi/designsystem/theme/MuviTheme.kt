@@ -41,19 +41,19 @@ private val DarkScheme = darkColorScheme(
     onTertiary = Color(0xFF06340F),
     tertiaryContainer = Color(0xFF14401D),
     onTertiaryContainer = Color(0xFFC6F2CE),
-    background = Color(0xFF0B0B0F),
+    background = Color(0xFF000000),
     onBackground = Color(0xFFF4F2EF),
-    surface = Color(0xFF16161D),
+    surface = Color(0xFF141416),
     onSurface = Color(0xFFF4F2EF),
     surfaceVariant = Color(0xFF23232C),
     onSurfaceVariant = Color(0xFFB8B4AE),
-    surfaceContainerLowest = Color(0xFF08080B),
-    surfaceContainerLow = Color(0xFF111118),
-    surfaceContainer = Color(0xFF16161D),
-    surfaceContainerHigh = Color(0xFF1E1E27),
-    surfaceContainerHighest = Color(0xFF262632),
+    surfaceContainerLowest = Color(0xFF000000),
+    surfaceContainerLow = Color(0xFF0D0D0F),
+    surfaceContainer = Color(0xFF141416),
+    surfaceContainerHigh = Color(0xFF1E1E21),
+    surfaceContainerHighest = Color(0xFF2A2A2E),
     outline = Color(0xFF8A8680),
-    outlineVariant = Color(0xFF33333E),
+    outlineVariant = Color(0xFF2E2E33),
     error = Color(0xFFFF6B5E),
     onError = Color(0xFF3A0903),
     errorContainer = Color(0xFF571B12),
@@ -141,8 +141,10 @@ fun MuviTheme(
     }
     val context = LocalContext.current
     val scheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        // Dynamic (wallpaper) color only in light mode: dark mode is the
+        // cinema black/orange identity from the logo, never wallpaper purple.
+        dynamicColor && !dark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+            dynamicLightColorScheme(context)
         mode == MuviThemeMode.AMOLED -> AmoledScheme
         dark -> DarkScheme
         else -> LightScheme

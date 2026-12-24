@@ -73,9 +73,14 @@ fun MuviFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val bg = if (selected) MuviColors.Surface else MuviColors.SurfaceElevated
-    val border = if (selected) MuviColors.Accent.copy(alpha = 0.45f) else MuviColors.BorderSubtle
-    val textColor = if (selected) MuviColors.Accent else MuviColors.TextSecondary
+    // Glass chip: translucent control layer, accent only when selected.
+    val bg = if (selected) MuviColors.Accent else MuviColors.SurfaceElevated.copy(alpha = 0.72f)
+    val border = if (selected) MuviColors.Accent else MuviColors.BorderSubtle
+    val textColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimary
+    } else {
+        MuviColors.TextSecondary
+    }
     Surface(
         modifier = modifier
             .clip(RoundedCornerShape(MuviRadius.pill))

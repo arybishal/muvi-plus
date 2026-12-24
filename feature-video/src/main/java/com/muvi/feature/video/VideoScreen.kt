@@ -14,6 +14,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -56,6 +58,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
@@ -93,12 +96,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import com.muvi.core.common.SortPreferences
+import com.muvi.core.common.ViewPreferences
 import com.muvi.core.common.naturalNameComparator
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
@@ -125,6 +131,11 @@ private enum class VideoFilter(val label: String) {
     NETWORK("Network"),
     FOLDERS("Folders"),
     HISTORY("History")
+}
+
+/** List / Grid / Compact file views (approved prototype design). */
+private enum class VideoViewMode(val label: String) {
+    LIST("List"), GRID("Grid"), COMPACT("Compact")
 }
 
 private enum class VideoSort(val label: String, val group: String) {
@@ -177,7 +188,22 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var selectedFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
-    var gridMode by rememberSaveable { mutableStateOf(false) }
+    // View choice: per-folder inside a folder, one global choice for the
+    // other tabs. Loaded synchronously so the saved view shows at once.
+    var viewMode by remember(filter, selectedFolder) {
+        mutableStateOf(
+            runCatching {
+                VideoViewMode.valueOf(
+                    if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
+                        ViewPreferences.loadForFolder(context, selectedFolder.orEmpty())
+                    } else {
+                        ViewPreferences.loadGlobal(context)
+                    }
+                )
+            }.getOrDefault(VideoViewMode.LIST)
+        )
+    }
+    var detailsFor by remember { mutableStateOf<VideoItem?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
     var selectionMode by rememberSaveable { mutableStateOf(false) }
@@ -368,6 +394,20 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         selectedIds = emptySet()
     }
 
+    fun toggleWatched(video: VideoItem) {
+        val dur = video.durationMs.takeIf { it > 0L } ?: video.durationSeenMs
+        val watched = isWatched(video)
+        val newPos = if (watched) 0L else dur
+        // Optimistic local update; DB save keeps Continue Watching
+        // consistent (finished drops out, unmarked drops out too).
+        items = items.map { if (it.id == video.id) it.copy(positionMs = newPos) else it }
+        detailsFor = detailsFor?.copy(positionMs = newPos)
+        scope.launch {
+            runCatching { repository.saveVideoProgress(video.id, newPos, dur) }
+        }
+        showToast(if (watched) "Marked as not watched" else "Marked as watched")
+    }
+
     fun refreshLibrary() {
         if (refreshing) return
         refreshing = true
@@ -434,6 +474,14 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     }
     val hero = continueWatching.firstOrNull() ?: items.maxByOrNull { it.dateAdded }
     val recentlyAdded = remember(items) { items.sortedByDescending { it.dateAdded }.take(10) }
+    // Trending Now shelf (Prototype A): most recently watched first,
+    // then newest — local library only, no fake streaming data.
+    val trendingNow = remember(items) {
+        items.sortedWith(
+            compareByDescending<VideoItem> { it.lastPlayedAt }
+                .thenByDescending { it.dateAdded }
+        ).take(10)
+    }
     val selectedVideos = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
     val isListFilter = filter == VideoFilter.ALL || filter == VideoFilter.CONTINUE ||
         filter == VideoFilter.HISTORY || filter == VideoFilter.FOLDERS
@@ -465,15 +513,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     count = items.size,
                     hasPermission = hasPermission,
                     sort = sort,
-                    gridMode = gridMode,
                     searchOpen = showSearch,
                     refreshing = refreshing,
                     showSelect = isListFilter && filtered.isNotEmpty(),
                     onRefresh = { refreshLibrary() },
                     onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
                     onOpenSort = { sortDialogOpen = true },
-                    onSelect = { selectionMode = true },
-                    onToggleGrid = { gridMode = !gridMode }
+                    onSelect = { selectionMode = true }
                 )
                 if (showSearch) {
                     MuviSearchBar(
@@ -508,6 +554,30 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 },
                 onClearFolder = { selectedFolder = null }
             )
+
+            if (isListFilter && !(filter == VideoFilter.FOLDERS && selectedFolder == null)) {
+                if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
+                    Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
+                        FolderBar(
+                            folder = selectedFolder.orEmpty(),
+                            videos = filtered,
+                            onBack = { selectedFolder = null }
+                        )
+                    }
+                }
+                ViewModeToggle(
+                    mode = viewMode,
+                    inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
+                    onSelect = { mode ->
+                        viewMode = mode
+                        if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
+                            ViewPreferences.saveForFolder(context, selectedFolder.orEmpty(), mode.name)
+                        } else {
+                            ViewPreferences.saveGlobal(context, mode.name)
+                        }
+                    }
+                )
+            }
 
             if (filter == VideoFilter.PLAYLISTS) {
                 PlaylistsSection(repository = repository, allVideos = items, onPlay = onPlay)
@@ -568,21 +638,18 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     }
                 }
 
-                gridMode -> LazyVerticalGrid(
+                viewMode == VideoViewMode.GRID -> LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(minSize = 158.dp),
+                    columns = GridCells.Fixed(2),
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
-                    horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm),
-                    verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
-                        item(key = "folder-bar", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            FolderBar(
-                                folder = selectedFolder.orEmpty(),
-                                videos = filtered,
-                                onBack = { selectedFolder = null }
-                            )
+                    if (isBrowsingAll && hero != null) {
+                        item(key = "continue-hero", contentType = "hero",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            HeroCard(video = hero, onPlay = { onPlay(hero.id) })
                         }
                     }
                     items(filtered, key = { it.id }, contentType = { "video" }) { video ->
@@ -592,9 +659,40 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             selectionMode = selectionMode,
                             onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
                             onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                            onDetails = { detailsFor = video },
                             onRename = { renaming = video },
                             onDelete = { deleting = listOf(video) },
                             onShare = { shareVideos(listOf(video)) }
+                        )
+                    }
+                    item { Spacer(Modifier.height(listBottomSpace)) }
+                }
+
+                viewMode == VideoViewMode.COMPACT -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    if (isBrowsingAll && hero != null) {
+                        item(key = "continue-hero", contentType = "hero") {
+                            HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                            Spacer(Modifier.height(MuviSpacing.sm))
+                        }
+                    }
+                    itemsIndexed(filtered, key = { _, it -> it.id }, contentType = { _, _ -> "video" }) { index, video ->
+                        VideoCompactRow(
+                            video = video,
+                            selected = video.id in selectedIds,
+                            selectionMode = selectionMode,
+                            first = index == 0,
+                            last = index == filtered.lastIndex,
+                            onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                            // Compact has no ⋮: long-press opens Details
+                            // (selection long-press stays in other views).
+                            onLongClick = {
+                                if (selectionMode) toggleSelection(video.id) else detailsFor = video
+                            }
                         )
                     }
                     item { Spacer(Modifier.height(listBottomSpace)) }
@@ -606,18 +704,58 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
                 ) {
-                    if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
-                        item(key = "folder-bar") {
-                            FolderBar(
-                                folder = selectedFolder.orEmpty(),
-                                videos = filtered,
-                                onBack = { selectedFolder = null }
-                            )
-                        }
-                    }
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                        }
+                    }
+                    if (isBrowsingAll && continueWatching.size > 1) {
+                        item {
+                            Text(
+                                text = "Continue Watching",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MuviColors.TextPrimary,
+                                modifier = Modifier.padding(top = MuviSpacing.sm)
+                            )
+                        }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+                                items(
+                                    continueWatching.drop(1),
+                                    key = { "cw-${it.id}" }
+                                ) { video ->
+                                    VideoShelfCard(
+                                        video = video,
+                                        selected = video.id in selectedIds,
+                                        selectionMode = selectionMode,
+                                        onClick = { onPlay(video.id) },
+                                        onLongClick = { enterSelection(video.id) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    if (isBrowsingAll && trendingNow.size > 1) {
+                        item {
+                            Text(
+                                text = "Trending Now",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MuviColors.TextPrimary,
+                                modifier = Modifier.padding(top = MuviSpacing.sm)
+                            )
+                        }
+                        item {
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+                                items(trendingNow, key = { "trend-${it.id}" }) { video ->
+                                    VideoShelfCard(
+                                        video = video,
+                                        selected = video.id in selectedIds,
+                                        selectionMode = selectionMode,
+                                        onClick = { onPlay(video.id) },
+                                        onLongClick = { enterSelection(video.id) }
+                                    )
+                                }
+                            }
                         }
                     }
                     if (isBrowsingAll && recentlyAdded.size > 1) {
@@ -669,10 +807,34 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             selectionMode = selectionMode,
                             onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
                             onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                            onDetails = { detailsFor = video },
                             onRename = { renaming = video },
                             onDelete = { deleting = listOf(video) },
                             onShare = { shareVideos(listOf(video)) }
                         )
+                    }
+                    if (isBrowsingAll) {
+                        item(key = "streaming-soon") {
+                            MuviSurfaceCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                corner = 18.dp,
+                                padding = 16.dp
+                            ) {
+                                Text(
+                                    text = "Streaming",
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = FontWeight.Bold
+                                    ),
+                                    color = MuviColors.TextPrimary
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    text = "Coming soon — movies and shows will live here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MuviColors.TextSecondary
+                                )
+                            }
+                        }
                     }
                     item { Spacer(Modifier.height(listBottomSpace)) }
                 }
@@ -688,6 +850,15 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
+    }
+
+    detailsFor?.let { video ->
+        VideoDetailsSheet(
+            video = video,
+            onDismiss = { detailsFor = null },
+            onPlay = { detailsFor = null; onPlay(video.id) },
+            onToggleWatched = { toggleWatched(video) }
+        )
     }
 
     if (sortDialogOpen) {
@@ -896,15 +1067,13 @@ private fun VideoHeader(
     count: Int,
     hasPermission: Boolean,
     sort: VideoSort,
-    gridMode: Boolean,
     searchOpen: Boolean,
     refreshing: Boolean,
     showSelect: Boolean,
     onRefresh: () -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSort: () -> Unit,
-    onSelect: () -> Unit,
-    onToggleGrid: () -> Unit
+    onSelect: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -952,13 +1121,6 @@ private fun VideoHeader(
         }
         IconButton(onClick = onOpenSort) {
             Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort videos: ${sort.label}", tint = MuviColors.TextSecondary)
-        }
-        IconButton(onClick = onToggleGrid) {
-            Icon(
-                imageVector = if (gridMode) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
-                contentDescription = "Toggle grid or list view",
-                tint = MuviColors.TextSecondary
-            )
         }
     }
 }
@@ -1054,6 +1216,7 @@ private fun SelectionBadge(selected: Boolean, modifier: Modifier = Modifier) {
 @Composable
 private fun VideoItemMenu(
     video: VideoItem,
+    onDetails: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit
@@ -1064,6 +1227,11 @@ private fun VideoItemMenu(
             Icon(Icons.Filled.MoreVert, contentDescription = "Actions for ${video.title}", tint = MuviColors.TextMuted, modifier = Modifier.size(18.dp))
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Details") },
+                leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                onClick = { open = false; onDetails() }
+            )
             DropdownMenuItem(
                 text = { Text("Rename") },
                 leadingIcon = { Icon(Icons.Outlined.Edit, contentDescription = null) },
@@ -1093,8 +1261,19 @@ private fun FilterRow(
     val rowState = rememberLazyListState()
     LaunchedEffect(filter, selectedFolder) {
         // Keep the selected chip on screen (Folders/Network sit off-edge).
-        val index = VideoFilter.entries.indexOf(filter)
-        if (index >= 0) rowState.animateScrollToItem(index)
+        // Instant scroll (not animate): entering a folder recomposes the
+        // row and cancelled the animation, leaving Folders hidden.
+        val target = if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
+            VideoFilter.entries.size // the "folder ×" chip
+        } else {
+            VideoFilter.entries.indexOf(filter)
+        }
+        if (target >= 0) {
+            runCatching { rowState.scrollToItem(target) }
+            // Retry once after layout settles (chip widths known).
+            kotlinx.coroutines.delay(80L)
+            runCatching { rowState.scrollToItem(target) }
+        }
     }
     LazyRow(
         state = rowState,
@@ -1118,11 +1297,23 @@ private fun FilterRow(
 private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
     val resumed = isInProgress(video)
     val progress = resumeFraction(video)
+    val heroDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(16f / 10f)
             .clip(RoundedCornerShape(MuviRadius.xl))
+            .then(
+                if (heroDark) {
+                    Modifier.border(
+                        1.5.dp,
+                        Color(0xFFFF7A1A).copy(alpha = 0.55f),
+                        RoundedCornerShape(MuviRadius.xl)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onPlay)
     ) {
         MuviMediaThumbnail(
@@ -1162,7 +1353,7 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = video.title,
+                text = parseCleanTitle(video.title).title,
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 2,
@@ -1190,20 +1381,36 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
                 )
             }
         }
+        // Glass Resume pill over the poster (Liquid Glass control layer).
         Surface(
-            shape = CircleShape,
-            color = Color(0xE6FFFFFF),
+            shape = RoundedCornerShape(50),
+            color = Color.White.copy(alpha = 0.22f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = MuviSpacing.md)
-                .size(56.dp)
+                .align(Alignment.BottomEnd)
+                .padding(end = MuviSpacing.md, bottom = MuviSpacing.md)
         ) {
-            Box(contentAlignment = Alignment.Center) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Icon(
                     Icons.Filled.PlayArrow,
-                    contentDescription = "Play ${video.title}",
-                    tint = MuviColors.AccentPressed,
-                    modifier = Modifier.size(30.dp)
+                    contentDescription = "Play ${parseCleanTitle(video.title).title}",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (resumed) {
+                        "Resume ${formatDuration(video.positionMs)}"
+                    } else {
+                        "Play"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontWeight = FontWeight.Bold
+                    ),
+                    color = Color.White
                 )
             }
         }
@@ -1239,7 +1446,7 @@ private fun VideoShelfCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = video.title,
+            text = parseCleanTitle(video.title).title,
             style = MaterialTheme.typography.titleSmall,
             color = MuviColors.TextPrimary,
             maxLines = 1,
@@ -1341,18 +1548,20 @@ private fun VideoListItem(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onDetails: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit
 ) {
-    val progress = resumeFraction(video)
+    val clean = remember(video.title) { parseCleanTitle(video.title) }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MuviRadius.md))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        corner = 18.dp,
         borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
-        padding = 10.dp
+        padding = 12.dp
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (selectionMode) {
@@ -1361,32 +1570,46 @@ private fun VideoListItem(
             }
             VideoThumbnailBox(
                 video = video,
-                progress = progress,
-                modifier = Modifier.width(132.dp).aspectRatio(16f / 9f)
+                progress = resumeFraction(video),
+                modifier = Modifier.width(148.dp).aspectRatio(16f / 9f)
             )
             Spacer(Modifier.width(MuviSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    text = clean.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 16.5.sp, fontWeight = FontWeight.Bold
+                    ),
                     color = MuviColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(6.dp))
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (video.durationMs > 0L) VideoInfoPill(formatDuration(video.durationMs))
-                    if (video.sizeBytes > 0L) VideoInfoPill(formatSize(video.sizeBytes))
-                    if (video.positionMs > 10_000L) {
-                        VideoInfoPill("Resume ${formatDuration(video.positionMs)}", highlighted = true)
-                    }
+                val details = clean.detailsLine(
+                    video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) }
+                )
+                if (details.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                        color = MuviColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isInProgress(video)) {
+                    Spacer(Modifier.height(6.dp))
+                    VideoInfoPill(
+                        "Resume ${formatDuration(video.positionMs)}",
+                        highlighted = true
+                    )
                 }
             }
             if (!selectionMode) {
-                VideoItemMenu(video = video, onRename = onRename, onDelete = onDelete, onShare = onShare)
+                VideoItemMenu(
+                    video = video, onDetails = onDetails,
+                    onRename = onRename, onDelete = onDelete, onShare = onShare
+                )
             }
         }
     }
@@ -1399,17 +1622,20 @@ private fun VideoPosterCard(
     selectionMode: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    onDetails: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit
 ) {
+    val clean = remember(video.title) { parseCleanTitle(video.title) }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(MuviRadius.md))
+            .clip(RoundedCornerShape(18.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        corner = 18.dp,
         borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
-        padding = 8.dp
+        padding = 9.dp
     ) {
         Box {
             VideoThumbnailBox(
@@ -1428,24 +1654,146 @@ private fun VideoPosterCard(
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleSmall,
+                    text = clean.title,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 14.5.sp, fontWeight = FontWeight.Bold
+                    ),
                     color = MuviColors.TextPrimary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                Spacer(Modifier.height(2.dp))
+                val details = clean.detailsLine(
+                    video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) }
+                )
+                if (details.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = details,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = MuviColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (isInProgress(video)) {
+                    Spacer(Modifier.height(5.dp))
+                    VideoInfoPill(
+                        "Resume ${formatDuration(video.positionMs)}",
+                        highlighted = true
+                    )
+                }
+            }
+            if (!selectionMode) {
+                VideoItemMenu(
+                    video = video, onDetails = onDetails,
+                    onRename = onRename, onDelete = onDelete, onShare = onShare
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Compact row: one white container (rounded ends via [first]/[last]),
+ * divided rows, no ⋮ — long-press opens Details.
+ */
+@Composable
+private fun VideoCompactRow(
+    video: VideoItem,
+    selected: Boolean,
+    selectionMode: Boolean,
+    first: Boolean,
+    last: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit
+) {
+    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val shape = RoundedCornerShape(
+        topStart = if (first) 18.dp else 0.dp,
+        topEnd = if (first) 18.dp else 0.dp,
+        bottomStart = if (last) 18.dp else 0.dp,
+        bottomEnd = if (last) 18.dp else 0.dp,
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(
+                if (selected) MuviColors.AccentContainer else MuviColors.Surface
+            )
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (selectionMode) {
+                SelectionBadge(selected = selected)
+                Spacer(Modifier.width(8.dp))
+            }
+            VideoThumbnailBox(
+                video = video,
+                progress = resumeFraction(video),
+                showDurationBadge = false,
+                showPlayCircle = false,
+                modifier = Modifier.width(64.dp).aspectRatio(16f / 9f)
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = formatDuration(video.durationMs).takeIf { video.durationMs > 0L } ?: "Local video",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MuviColors.TextSecondary,
+                    text = clean.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp, fontWeight = FontWeight.SemiBold
+                    ),
+                    color = MuviColors.TextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                val qs = clean.qualitySourceLine()
+                if (qs.isNotBlank()) {
+                    Text(
+                        text = qs,
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                        color = MuviColors.TextSecondary,
+                        maxLines = 1
+                    )
+                }
             }
-            if (!selectionMode) {
-                VideoItemMenu(video = video, onRename = onRename, onDelete = onDelete, onShare = onShare)
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = listOfNotNull(
+                        formatDuration(video.durationMs).takeIf { video.durationMs > 0L },
+                        video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) },
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp),
+                    color = MuviColors.TextSecondary,
+                    maxLines = 1
+                )
+                when {
+                    isWatched(video) -> Text(
+                        text = "✓ Watched",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color(0xFF1E8A5A),
+                        maxLines = 1
+                    )
+                    isInProgress(video) -> Text(
+                        text = "Resume ${formatDuration(video.positionMs)}",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = MuviColors.Accent,
+                        maxLines = 1
+                    )
+                }
             }
+        }
+        if (!last) {
+            Spacer(Modifier.height(8.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth().height(1.dp)
+                    .background(MuviColors.BorderSubtle)
+            )
         }
     }
 }
@@ -1469,15 +1817,56 @@ private fun VideoInfoPill(text: String, highlighted: Boolean = false) {
 }
 
 @Composable
-private fun VideoThumbnailBox(video: VideoItem, progress: Float?, modifier: Modifier = Modifier) {
+private fun VideoThumbnailBox(
+    video: VideoItem,
+    progress: Float?,
+    modifier: Modifier = Modifier,
+    showDurationBadge: Boolean = true,
+    showPlayCircle: Boolean = true
+) {
     MuviMediaThumbnail(
         uri = video.uri,
         isVideo = true,
         fallbackIcon = Icons.Filled.PlayArrow,
         modifier = modifier,
-        cornerRadius = MuviRadius.sm,
+        cornerRadius = 12.dp,
         overlay = {
-            if (video.durationMs > 0L) {
+            if (isWatched(video)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF1E8A5A))
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "✓ Watched",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+            if (showPlayCircle) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x66000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            if (showDurationBadge && video.durationMs > 0L) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -1496,7 +1885,8 @@ private fun VideoThumbnailBox(video: VideoItem, progress: Float?, modifier: Modi
             if (progress != null) {
                 LinearProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth().height(4.dp),
                     color = MuviColors.Accent,
                     trackColor = Color(0x66000000)
                 )
@@ -1508,8 +1898,15 @@ private fun VideoThumbnailBox(video: VideoItem, progress: Float?, modifier: Modi
 private fun isInProgress(video: VideoItem): Boolean =
     isContinueWatching(video.positionMs, video.durationMs, video.durationSeenMs)
 
+/** Finished: last 10s or past 95% (same rule that drops it from Continue Watching). */
+private fun isWatched(video: VideoItem): Boolean {
+    val dur = video.durationMs.takeIf { it > 0L } ?: video.durationSeenMs
+    if (dur <= 0L || video.positionMs <= 3_000L) return false
+    return video.positionMs >= dur - 10_000L || video.positionMs >= dur * 95L / 100L
+}
+
 private fun resumeFraction(video: VideoItem): Float? {
-    if (video.positionMs <= 10_000L) return null
+    if (video.positionMs <= 3_000L || isWatched(video)) return null
     val dur = video.durationMs.takeIf { it > 0L } ?: video.durationSeenMs
     if (dur <= 0L) return null
     return (video.positionMs.toFloat() / dur.toFloat()).coerceIn(0.02f, 1f)
@@ -1530,6 +1927,222 @@ internal fun formatDuration(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
+
+/**
+ * Segmented List/Grid/Compact toggle (approved prototype): track
+ * #E8E4F4 radius 14 padding 4, selected white with #55478C bold text,
+ * save-note underneath.
+ */
+@Composable
+private fun ViewModeToggle(
+    mode: VideoViewMode,
+    inFolder: Boolean,
+    onSelect: (VideoViewMode) -> Unit
+) {
+    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = MuviSpacing.md)
+            .padding(bottom = MuviSpacing.sm)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (dark) Color(0xFF1E1E21).copy(alpha = 0.82f)
+                    else Color(0xFFE8E4F4).copy(alpha = 0.9f)
+                )
+                .border(
+                    1.dp,
+                    if (dark) Color.White.copy(alpha = 0.14f)
+                    else Color(0xFF55478C).copy(alpha = 0.18f),
+                    RoundedCornerShape(14.dp)
+                )
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            VideoViewMode.entries.forEach { option ->
+                val selected = option == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(
+                            when {
+                                selected && dark -> MuviColors.Accent
+                                selected -> Color.White
+                                else -> Color.Transparent
+                            }
+                        )
+                        .clickable { onSelect(option) }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = option.label,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = when {
+                            selected && dark -> Color(0xFF1A0E00)
+                            selected -> Color(0xFF55478C)
+                            else -> MuviColors.TextSecondary
+                        }
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = when {
+                mode == VideoViewMode.COMPACT && inFolder ->
+                    "Yo folder ko view save baschha — long-press garda Details khulchha"
+                mode == VideoViewMode.COMPACT ->
+                    "View save baschha — long-press garda Details khulchha"
+                inFolder ->
+                    "Yo folder ko view save baschha — feri kholda pani yahi dekhinechha"
+                else ->
+                    "View save baschha — feri kholda pani yahi dekhinechha"
+            },
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            color = MuviColors.TextMuted
+        )
+    }
+}
+
+/** Details bottom sheet: clean title, original file name/path, stats, play, watched toggle. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VideoDetailsSheet(
+    video: VideoItem,
+    onDismiss: () -> Unit,
+    onPlay: () -> Unit,
+    onToggleWatched: () -> Unit
+) {
+    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val watched = isWatched(video)
+    val inProgress = isInProgress(video)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = MuviSpacing.md)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            VideoThumbnailBox(
+                video = video,
+                progress = resumeFraction(video),
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            )
+            Text(
+                text = clean.title,
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                color = MuviColors.TextPrimary
+            )
+            val status = when {
+                watched -> "✓ Watched"
+                inProgress -> "Resume ${formatDuration(video.positionMs)}"
+                else -> "Not started"
+            }
+            Text(
+                text = listOfNotNull(
+                    clean.detailsLine().takeIf { it.isNotBlank() },
+                    video.folder.takeIf { it.isNotBlank() },
+                    status,
+                ).joinToString(" • "),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MuviColors.TextSecondary
+            )
+            // Original file name + path, exactly as on storage.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MuviColors.SurfaceElevated)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MuviColors.TextPrimary
+                )
+                Text(
+                    text = Uri.decode(video.uri),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MuviColors.TextMuted
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                DetailStat("Duration", formatDuration(video.durationMs).takeIf { video.durationMs > 0L } ?: "—")
+                DetailStat("Size", video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) } ?: "—")
+                DetailStat("Quality", listOfNotNull(clean.quality, clean.source).joinToString(" ") .ifBlank { "—" })
+                DetailStat(
+                    "Progress",
+                    if (video.positionMs > 0L) formatDuration(video.positionMs) else "—"
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MuviColors.Accent,
+                modifier = Modifier.fillMaxWidth().clickable { onPlay() }
+            ) {
+                Row(
+                    modifier = Modifier.padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (inProgress) {
+                            "Resume ${formatDuration(video.positionMs)}"
+                        } else {
+                            "Play"
+                        },
+                        style = MaterialTheme.typography.titleMedium.copy(
+                            fontWeight = FontWeight.Bold
+                        ),
+                        color = Color.White
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(onClick = onToggleWatched) {
+                    Text(if (watched) "Mark as not watched" else "Mark as watched")
+                }
+                TextButton(onClick = onDismiss) { Text("Close") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailStat(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MuviColors.TextPrimary,
+            maxLines = 1
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MuviColors.TextMuted
+        )
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

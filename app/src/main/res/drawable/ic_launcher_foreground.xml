@@ -1,12 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- MUVI Plus logo Design 1: bold orange M, white play triangle in center valley. -->
+<!-- MUVI Plus icon Option 2 (user-locked): black cinema, orange M+play,
+     white download badge top-right. Artwork inset inside adaptive safe
+     zone so circle/squircle masks never crop the M or the badge. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Orange M with integrated play leg -->
     <path
-        android:fillColor="#FF7A1A"
-        android:pathData="M27,83 L35,33 L54,55 L73,33 L81,83 L68,83 L64,59 L54,68 L44,59 L40,83 Z" />
+        android:pathData="M31,81 L31,35 L54,57 L77,35 L77,81"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="10.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M48,61 L48,78 L62,69.5 Z" />
+        android:pathData="M54,57 L65.5,66.5 L42,78"
+        android:strokeColor="#FF7A1A"
+        android:strokeWidth="10.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:fillColor="#00000000" />
+    <!-- White download badge -->
+    <path
+        android:pathData="M82,15 m-11,0 a11,11 0 1,0 22,0 a11,11 0 1,0 -22,0"
+        android:fillColor="#FFFFFF" />
+    <!-- Download arrow + tray -->
+    <path
+        android:pathData="M80.6,9.5 L83.4,9.5 L83.4,14.2 L86,14.2 L82,18.6 L78,14.2 L80.6,14.2 Z"
+        android:fillColor="#1D1C21" />
+    <path
+        android:pathData="M77.5,17.8 L77.5,20.8 L86.5,20.8 L86.5,17.8"
+        android:strokeColor="#1D1C21"
+        android:strokeWidth="1.8"
+        android:strokeLineCap="round"
+        android:fillColor="#00000000" />
 </vector>

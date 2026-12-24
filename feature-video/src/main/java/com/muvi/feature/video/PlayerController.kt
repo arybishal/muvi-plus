@@ -139,7 +139,10 @@ internal class PlayerController(
     var bufferingPercent by mutableFloatStateOf(100f); private set
     var seekable by mutableStateOf(true); private set
     var speed by mutableFloatStateOf(1f); private set
-    var aspect by mutableStateOf(AspectMode.FIT); private set
+    var aspect by mutableStateOf(
+        runCatching { AspectMode.valueOf(prefs.getString(KEY_ASPECT, null) ?: "") }
+            .getOrDefault(AspectMode.FIT)
+    ); private set
     var zoom by mutableFloatStateOf(1f); private set
     var loopMode by mutableStateOf(QueueLoop.OFF); private set
     var sleepMinutes by mutableIntStateOf(0); private set
@@ -204,7 +207,8 @@ internal class PlayerController(
             // Sidecar subtitle auto-detection ON (the old build disabled it).
             "--sub-autodetect-file",
             "--audio-time-stretch",
-            "--network-caching=1500",
+            "--network-caching=3000",
+            "--file-caching=1000",
             "--freetype-rel-fontsize=${subtitleSizeToRelFontSize(subtitleSizeSetting)}"
         ).apply { addAll(subtitleStyleOptions()) }
     )
@@ -253,10 +257,14 @@ internal class PlayerController(
             mainHandler.post {
                 surfacesAlive = true
                 voutLost = false
-                // Video size may only be known now; re-apply aspect so
-                // Fill screen / Stretch use the real dimensions.
-                appliedLayoutKey = null
-                applyVideoLayout()
+                // Re-applying scale/aspect reconfigures the video output
+                // and freezes the picture for a moment on resume. Only
+                // non-default aspects need it after surface recreation;
+                // Fit (default) is already correct.
+                if (aspect != AspectMode.FIT) {
+                    appliedLayoutKey = null
+                    applyVideoLayout()
+                }
                 refreshStats()
                 refreshChapters()
             }
@@ -707,11 +715,17 @@ internal class PlayerController(
     fun setAspect(mode: AspectMode) {
         aspect = mode
         zoom = 1f
+        runCatching { prefs.edit().putString(KEY_ASPECT, mode.name).apply() }
         applyVideoLayout()
     }
 
+    /** Tap cycles directly: Fit -> Fill screen -> Zoom -> Stretch -> 16:9 -> 4:3. */
     fun cycleAspect(): AspectMode {
-        val next = AspectMode.entries[(aspect.ordinal + 1) % AspectMode.entries.size]
+        val order = listOf(
+            AspectMode.FIT, AspectMode.COVER, AspectMode.CROP,
+            AspectMode.STRETCH, AspectMode.WIDE, AspectMode.CLASSIC,
+        )
+        val next = order[(order.indexOf(aspect) + 1) % order.size]
         setAspect(next)
         return next
     }
@@ -729,15 +743,18 @@ internal class PlayerController(
     /** Re-attach if playback is running but the video output is gone. */
     private fun startWatchdog() {
         watchdogJob?.cancel()
-        cacheCopyJob?.cancel()
         watchdogJob = viewModelScope.launch {
             repeat(3) {
                 delay(1_100L)
                 if (released || !player.isPlaying) return@launch
                 val layout = layoutRef ?: return@launch
+                // Engine truth only: detach/re-attach while playing
+                // freezes video (audio continues) until the new surface
+                // gets frames. The surfacesAlive flag can lag/stale, so
+                // it must never trigger a re-attach by itself.
                 val attached = runCatching { player.getVLCVout().areViewsAttached() }
-                    .getOrDefault(false)
-                if (!attached || !surfacesAlive || voutLost) {
+                    .getOrDefault(true)
+                if (!attached) {
                     layoutRef = layout
                     forceAttach()
                 } else {
@@ -747,6 +764,11 @@ internal class PlayerController(
         }
     }
 
+    /** True only when the engine really has no views attached. */
+    private fun viewsDetachedFromEngine(): Boolean =
+        !viewsAttached ||
+            !runCatching { player.getVLCVout().areViewsAttached() }.getOrDefault(true)
+
     // ---- transport ------------------------------------------------------------
 
     /** Toggle from engine truth, not from possibly stale UI state. */
@@ -755,9 +777,10 @@ internal class PlayerController(
     }
 
     fun play() {
-        if (layoutRef != null && (!viewsAttached || !surfacesAlive || voutLost)) {
-            // Surface died while paused/backgrounded: rebind before playing,
-            // otherwise audio runs against a dead surface (black picture).
+        if (layoutRef != null && viewsDetachedFromEngine()) {
+            // Views really are detached (backgrounded): rebind before
+            // playing. A normal pause keeps decoder + surface alive, so
+            // resume is instant with no freeze/black frame.
             forceAttach()
         }
         player.play()
@@ -779,9 +802,7 @@ internal class PlayerController(
         val target = clampSeekTarget(targetMs, durationMs)
         player.setTime(target)
         positionMs = target
-        if (!player.isPlaying && layoutRef != null &&
-            (!viewsAttached || !surfacesAlive || voutLost)
-        ) {
+        if (!player.isPlaying && layoutRef != null && viewsDetachedFromEngine()) {
             // Seeking while paused must show the seeked frame.
             forceAttach()
         }
@@ -1569,6 +1590,7 @@ internal class PlayerController(
         private const val KEY_SUB_POS_X = "subtitle_pos_x"
         private const val KEY_SUB_POS_Y = "subtitle_pos_y"
         private const val KEY_SUB_POS_CUSTOM = "subtitle_pos_custom"
+        private const val KEY_ASPECT = "aspect_mode"
         private const val KEY_EQ_ENABLED = "eq_enabled"
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_EQ_PREAMP = "eq_preamp"
