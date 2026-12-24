@@ -52,6 +52,8 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -320,6 +322,15 @@ fun DownloadsScreen(
                             }
                         }
                     },
+                    shape = RoundedCornerShape(16.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.66f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                        focusedBorderColor = MaterialTheme.colorScheme.primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    ),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(
@@ -336,6 +347,17 @@ fun DownloadsScreen(
                             selected = settings.defaultPreset == preset,
                             onClick = { engine.updateSettings { it.copy(defaultPreset = preset) } },
                             label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true, selected = settings.defaultPreset == preset,
+                                borderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
+                                selectedBorderColor = MaterialTheme.colorScheme.primary,
+                            ),
                         )
                     }
                 }
@@ -514,7 +536,8 @@ private fun FilterPills(selected: DownloadFilter, onSelect: (DownloadFilter) -> 
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
+            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), RoundedCornerShape(50))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -526,7 +549,7 @@ private fun FilterPills(selected: DownloadFilter, onSelect: (DownloadFilter) -> 
                     .clip(RoundedCornerShape(50))
                     .background(
                         if (isActive) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        else androidx.compose.ui.graphics.Color.Transparent,
                     )
                     .clickable { onSelect(option) }
                     .padding(vertical = 9.dp, horizontal = 4.dp),
@@ -821,10 +844,10 @@ private fun Note(title: String, body: String) {
             .clip(shape)
             .background(MaterialTheme.colorScheme.surfaceContainerLow)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
-            .padding(horizontal = 24.dp, vertical = 26.dp),
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
+        Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(3.dp))
         Text(body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -835,14 +858,11 @@ private fun EmptyDownloads(onPaste: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(20.dp))
-            .padding(top = 28.dp, bottom = 22.dp, start = 24.dp, end = 24.dp),
+            .padding(top = 20.dp, bottom = 8.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            modifier = Modifier.size(72.dp).clip(CircleShape)
+            modifier = Modifier.size(56.dp).clip(CircleShape)
                 .background(MaterialTheme.colorScheme.primaryContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -855,6 +875,7 @@ private fun EmptyDownloads(onPaste: () -> Unit) {
         Text(
             "Nothing downloading yet",
             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface,
         )
         Text(
             "Paste a video, playlist or photo post link — or share one to MUVI from any app — " +

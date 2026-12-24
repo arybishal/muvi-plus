@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -30,15 +31,12 @@ fun MuviPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier
-            .heightIn(min = 46.dp)
-            .clip(shape)
-            .background(if (enabled) MuviColors.HeroGradient else androidx.compose.ui.graphics.SolidColor(MuviColors.Border)),
+        modifier = modifier.heightIn(min = 46.dp),
         shape = shape,
         colors = ButtonDefaults.buttonColors(
-            containerColor = Color.Transparent,
-            contentColor = Color.White,
-            disabledContainerColor = Color.Transparent,
+            containerColor = MuviColors.Accent,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            disabledContainerColor = MuviColors.SurfaceElevated,
             disabledContentColor = MuviColors.TextMuted
         ),
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),

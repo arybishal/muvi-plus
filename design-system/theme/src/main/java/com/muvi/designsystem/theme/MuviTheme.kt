@@ -37,10 +37,10 @@ private val DarkScheme = darkColorScheme(
     onSecondary = Color(0xFF331A00),
     secondaryContainer = Color(0xFF3A2A1C),
     onSecondaryContainer = Color(0xFFFFE3CC),
-    tertiary = Color(0xFF7ED491),
-    onTertiary = Color(0xFF06340F),
-    tertiaryContainer = Color(0xFF14401D),
-    onTertiaryContainer = Color(0xFFC6F2CE),
+    tertiary = Color(0xFFFF9A3D),
+    onTertiary = Color(0xFF331A00),
+    tertiaryContainer = Color(0xFF3A2408),
+    onTertiaryContainer = Color(0xFFFFDCC2),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF4F2EF),
     surface = Color(0xFF141416),
@@ -72,31 +72,33 @@ private val AmoledScheme = DarkScheme.copy(
 )
 
 private val LightScheme = lightColorScheme(
-    primary = Color(0xFFD95D00),
+    // Prototype A light: white/lavender surfaces, purple accent,
+    // orange only as the secondary brand colour. No cream/yellow.
+    primary = Color(0xFF55478C),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFFFE3CC),
-    onPrimaryContainer = Color(0xFF4A2600),
-    secondary = Color(0xFF8A5A2B),
+    primaryContainer = Color(0xFFE7E2F7),
+    onPrimaryContainer = Color(0xFF2E2456),
+    secondary = Color(0xFFE85D00),
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFFFE3CC),
-    onSecondaryContainer = Color(0xFF331A00),
-    tertiary = Color(0xFF1E7A34),
+    onSecondaryContainer = Color(0xFF4A2600),
+    tertiary = Color(0xFF7A6BC2),
     onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFC6F2CE),
-    onTertiaryContainer = Color(0xFF06340F),
-    background = Color(0xFFFFFBF7),
-    onBackground = Color(0xFF1B1712),
+    tertiaryContainer = Color(0xFFE7E2F7),
+    onTertiaryContainer = Color(0xFF2E2456),
+    background = Color(0xFFF7F6FB),
+    onBackground = Color(0xFF1B1830),
     surface = Color.White,
-    onSurface = Color(0xFF1B1712),
-    surfaceVariant = Color(0xFFF1E8DE),
-    onSurfaceVariant = Color(0xFF5C554C),
+    onSurface = Color(0xFF1B1830),
+    surfaceVariant = Color(0xFFEDEAF6),
+    onSurfaceVariant = Color(0xFF5B5570),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFFFF6EC),
-    surfaceContainer = Color(0xFFFBF1E6),
-    surfaceContainerHigh = Color(0xFFF6E9D9),
-    surfaceContainerHighest = Color(0xFFF0DFC9),
-    outline = Color(0xFF8A7F72),
-    outlineVariant = Color(0xFFDDD2C4),
+    surfaceContainerLow = Color(0xFFF3F1FA),
+    surfaceContainer = Color(0xFFEFEBF7),
+    surfaceContainerHigh = Color(0xFFE8E4F4),
+    surfaceContainerHighest = Color(0xFFDFD8F0),
+    outline = Color(0xFF8B84A8),
+    outlineVariant = Color(0xFFD9D2EC),
     error = Color(0xFFBA1A1A),
     onError = Color.White,
     errorContainer = Color(0xFFFFDAD6),
@@ -140,16 +142,21 @@ fun MuviTheme(
         MuviThemeMode.DARK, MuviThemeMode.AMOLED -> true
     }
     val context = LocalContext.current
+    // Wallpaper/dynamic colour is never used: it leaked green/purple
+    // gradients into Library and broke the locked Cinema Poster palette
+    // (dark black/orange, light white/lavender/purple).
     val scheme = when {
-        // Dynamic (wallpaper) color only in light mode: dark mode is the
-        // cinema black/orange identity from the logo, never wallpaper purple.
-        dynamicColor && !dark && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
-            dynamicLightColorScheme(context)
         mode == MuviThemeMode.AMOLED -> AmoledScheme
         dark -> DarkScheme
         else -> LightScheme
     }
-    CompositionLocalProvider(LocalReducedEffects provides reducedEffects) {
+    CompositionLocalProvider(
+        LocalReducedEffects provides reducedEffects,
+        // Root cause of invisible dark-mode text ("Nothing downloading
+        // yet" black on black): bare Text() inherited the default black
+        // LocalContentColor because no Surface provided one.
+        androidx.compose.material3.LocalContentColor provides scheme.onBackground,
+    ) {
         MaterialTheme(
             colorScheme = scheme,
             typography = MuviTypography,

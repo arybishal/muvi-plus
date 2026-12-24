@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.muvi.core.common.SortPreferences
+import com.muvi.core.common.parseCleanTitle
 import com.muvi.core.common.naturalNameComparator
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.model.LibraryItem
@@ -211,7 +212,7 @@ fun LibraryScreen(
                 }) { Text("Open") }
             },
             dismissButton = { TextButton(onClick = { selected = null }) { Text("Close") } },
-            title = { Text(item.title, color = MuviColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            title = { Text(parseCleanTitle(item.title).title, color = MuviColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
                     Text(
@@ -221,6 +222,8 @@ fun LibraryScreen(
                         color = MuviColors.TextSecondary
                     )
                     Spacer(Modifier.height(8.dp))
+                    Text(item.title, style = MaterialTheme.typography.bodySmall, color = MuviColors.TextSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Spacer(Modifier.height(4.dp))
                     Text(item.uri, style = MaterialTheme.typography.bodySmall, color = MuviColors.TextMuted, maxLines = 3, overflow = TextOverflow.Ellipsis)
                     Spacer(Modifier.height(14.dp))
                     MuviSecondaryButton(onClick = {
@@ -254,7 +257,7 @@ fun LibraryScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = 10.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = 10.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
@@ -343,10 +346,10 @@ private fun LibraryHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            modifier = Modifier.size(40.dp).clip(CircleShape).background(MuviColors.HeroGradient),
+            modifier = Modifier.size(40.dp).clip(CircleShape).background(MuviColors.Accent),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(Icons.Outlined.Folder, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+            Icon(Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -384,8 +387,8 @@ private fun LibraryCircleAction(icon: ImageVector, description: String, onClick:
         modifier = Modifier
             .size(38.dp)
             .clip(CircleShape)
-            .background(MuviColors.Surface)
-            .border(1.dp, MuviColors.BorderSubtle, CircleShape)
+            .background(MuviColors.Glass)
+            .border(1.dp, MuviColors.GlassBorder, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -466,8 +469,9 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Un
         )
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
+            val clean = remember(item.title) { parseCleanTitle(item.title) }
             Text(
-                text = item.title,
+                text = clean.title,
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = MuviColors.TextPrimary,
                 maxLines = 2,
@@ -476,6 +480,7 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Un
             Spacer(Modifier.height(3.dp))
             Text(
                 text = listOfNotNull(
+                    clean.detailsLine().takeIf { it.isNotBlank() },
                     formatEnum(item.kind.name),
                     formatSize(item.sizeBytes).takeIf { item.sizeBytes > 0L }
                 ).joinToString(" · "),

@@ -93,6 +93,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -651,6 +652,11 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
                         }
+                        item(key = "cinema-shelves", contentType = "shelves",
+                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
+                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
+                        }
                     }
                     items(filtered, key = { it.id }, contentType = { "video" }) { video ->
                         VideoPosterCard(
@@ -677,6 +683,11 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                            Spacer(Modifier.height(MuviSpacing.sm))
+                        }
+                        item(key = "cinema-shelves", contentType = "shelves") {
+                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
+                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
                             Spacer(Modifier.height(MuviSpacing.sm))
                         }
                     }
@@ -709,87 +720,10 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             HeroCard(video = hero, onPlay = { onPlay(hero.id) })
                         }
                     }
-                    if (isBrowsingAll && continueWatching.size > 1) {
-                        item {
-                            Text(
-                                text = "Continue Watching",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MuviColors.TextPrimary,
-                                modifier = Modifier.padding(top = MuviSpacing.sm)
-                            )
-                        }
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
-                                items(
-                                    continueWatching.drop(1),
-                                    key = { "cw-${it.id}" }
-                                ) { video ->
-                                    VideoShelfCard(
-                                        video = video,
-                                        selected = video.id in selectedIds,
-                                        selectionMode = selectionMode,
-                                        onClick = { onPlay(video.id) },
-                                        onLongClick = { enterSelection(video.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (isBrowsingAll && trendingNow.size > 1) {
-                        item {
-                            Text(
-                                text = "Trending Now",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MuviColors.TextPrimary,
-                                modifier = Modifier.padding(top = MuviSpacing.sm)
-                            )
-                        }
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
-                                items(trendingNow, key = { "trend-${it.id}" }) { video ->
-                                    VideoShelfCard(
-                                        video = video,
-                                        selected = video.id in selectedIds,
-                                        selectionMode = selectionMode,
-                                        onClick = { onPlay(video.id) },
-                                        onLongClick = { enterSelection(video.id) }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (isBrowsingAll && recentlyAdded.size > 1) {
-                        item {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(top = MuviSpacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Recently added",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MuviColors.TextPrimary
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    Icons.Outlined.PlayCircle,
-                                    contentDescription = null,
-                                    tint = MuviColors.TextMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                        item {
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
-                                items(recentlyAdded, key = { "shelf-${it.id}" }) { video ->
-                                    VideoShelfCard(
-                                        video = video,
-                                        selected = video.id in selectedIds,
-                                        selectionMode = selectionMode,
-                                        onClick = { onPlay(video.id) },
-                                        onLongClick = { enterSelection(video.id) }
-                                    )
-                                }
-                            }
+                    if (isBrowsingAll && hero != null) {
+                        item(key = "cinema-shelves", contentType = "shelves") {
+                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
+                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
                         }
                         item {
                             Text(
@@ -812,29 +746,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             onDelete = { deleting = listOf(video) },
                             onShare = { shareVideos(listOf(video)) }
                         )
-                    }
-                    if (isBrowsingAll) {
-                        item(key = "streaming-soon") {
-                            MuviSurfaceCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                corner = 18.dp,
-                                padding = 16.dp
-                            ) {
-                                Text(
-                                    text = "Streaming",
-                                    style = MaterialTheme.typography.titleMedium.copy(
-                                        fontWeight = FontWeight.Bold
-                                    ),
-                                    color = MuviColors.TextPrimary
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Coming soon — movies and shows will live here.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MuviColors.TextSecondary
-                                )
-                            }
-                        }
                     }
                     item { Spacer(Modifier.height(listBottomSpace)) }
                 }
@@ -1084,7 +995,7 @@ private fun VideoHeader(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Video",
+                text = "Videos",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = MuviColors.TextPrimary
             )
@@ -1293,36 +1204,106 @@ private fun FilterRow(
     Spacer(Modifier.height(MuviSpacing.sm))
 }
 
+
+/** Cinema shelves (Prototype A): shown in All in every view mode. */
+@Composable
+private fun CinemaShelves(
+    continueWatching: List<VideoItem>,
+    trendingNow: List<VideoItem>,
+    recentlyAdded: List<VideoItem>,
+    selectedIds: Set<String>,
+    selectionMode: Boolean,
+    onPlay: (String) -> Unit,
+    onLongClick: (VideoItem) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+        if (continueWatching.size > 1) {
+            ShelfTitle("Continue Watching")
+            ShelfRow(continueWatching.drop(1), "cw", selectedIds, selectionMode, onPlay, onLongClick)
+        }
+        if (trendingNow.size > 1) {
+            ShelfTitle("Trending Now")
+            ShelfRow(trendingNow, "trend", selectedIds, selectionMode, onPlay, onLongClick)
+        }
+        if (recentlyAdded.size > 1) {
+            ShelfTitle("Recently added")
+            ShelfRow(recentlyAdded, "shelf", selectedIds, selectionMode, onPlay, onLongClick)
+        }
+        MuviSurfaceCard(modifier = Modifier.fillMaxWidth(), corner = 18.dp, padding = 16.dp) {
+            Text(
+                text = "Streaming",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MuviColors.TextPrimary
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Coming soon — movies and shows will live here.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MuviColors.TextSecondary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShelfTitle(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        color = MuviColors.TextPrimary,
+        modifier = Modifier.padding(top = MuviSpacing.sm)
+    )
+}
+
+@Composable
+private fun ShelfRow(
+    videos: List<VideoItem>,
+    keyPrefix: String,
+    selectedIds: Set<String>,
+    selectionMode: Boolean,
+    onPlay: (String) -> Unit,
+    onLongClick: (VideoItem) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+        items(videos, key = { "$keyPrefix-${it.id}" }) { video ->
+            VideoShelfCard(
+                video = video,
+                selected = video.id in selectedIds,
+                selectionMode = selectionMode,
+                onClick = { onPlay(video.id) },
+                onLongClick = { onLongClick(video) }
+            )
+        }
+    }
+}
+
 @Composable
 private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
     val resumed = isInProgress(video)
     val progress = resumeFraction(video)
-    val heroDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    // Full-bleed edge-to-edge (Prototype A): expand past the list's
+    // 16dp horizontal padding, square corners, no orange border card.
     Box(
         modifier = Modifier
-            .fillMaxWidth()
-            .aspectRatio(16f / 10f)
-            .clip(RoundedCornerShape(MuviRadius.xl))
-            .then(
-                if (heroDark) {
-                    Modifier.border(
-                        1.5.dp,
-                        Color(0xFFFF7A1A).copy(alpha = 0.55f),
-                        RoundedCornerShape(MuviRadius.xl)
-                    )
-                } else {
-                    Modifier
+            .layout { measurable, constraints ->
+                val extra = 32.dp.roundToPx()
+                val placeable = measurable.measure(
+                    constraints.copy(maxWidth = constraints.maxWidth + extra)
+                )
+                layout(constraints.maxWidth, placeable.height) {
+                    placeable.place(-extra / 2, 0)
                 }
-            )
+            }
+            .fillMaxWidth()
+            .aspectRatio(16f / 11f)
             .clickable(onClick = onPlay)
     ) {
         MuviMediaThumbnail(
             uri = video.uri,
             isVideo = true,
             fallbackIcon = Icons.Outlined.PlayCircle,
-            cornerRadius = MuviRadius.xl,
-            // The hero spans the screen, so request a sharp frame once and cache it.
-            requestedSize = Size(720, 450),
+            cornerRadius = 0.dp,
+            requestedSize = Size(720, 495),
             modifier = Modifier.fillMaxSize()
         )
         Box(
@@ -1330,7 +1311,7 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0x22000000), Color(0x66000000), Color(0xF2101018))
+                        listOf(Color(0x14000000), Color(0x40000000), Color(0xF2000000))
                     )
                 )
         )
@@ -1338,7 +1319,7 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(MuviSpacing.md)
+                .padding(horizontal = MuviSpacing.md, vertical = MuviSpacing.md)
         ) {
             Surface(
                 shape = RoundedCornerShape(MuviRadius.pill),
@@ -1347,70 +1328,67 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
                 Text(
                     text = if (resumed) "CONTINUE WATCHING" else "LATEST VIDEO",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
                 text = parseCleanTitle(video.title).title,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = listOfNotNull(
-                    formatDuration(video.durationMs).takeIf { video.durationMs > 0L },
-                    video.folder.takeIf { it.isNotBlank() },
-                    if (resumed) "${formatDuration(video.positionMs)} watched" else null
-                ).joinToString(" • "),
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.82f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Spacer(Modifier.height(6.dp))
+            // Metadata and Resume share one row: the pill can never
+            // overlap/clip the metadata text (v1.0.13 screenshot bug).
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = listOfNotNull(
+                        formatDuration(video.durationMs).takeIf { video.durationMs > 0L },
+                        video.folder.takeIf { it.isNotBlank() },
+                        if (resumed) "${formatDuration(video.positionMs)} watched" else null
+                    ).joinToString(" • "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.85f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            Icons.Filled.PlayArrow,
+                            contentDescription = "Play ${parseCleanTitle(video.title).title}",
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (resumed) "Resume ${formatDuration(video.positionMs)}" else "Play",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
             if (progress != null) {
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)),
-                    color = MuviColors.AccentPink,
+                    color = MuviColors.Accent,
                     trackColor = Color.White.copy(alpha = 0.25f)
-                )
-            }
-        }
-        // Glass Resume pill over the poster (Liquid Glass control layer).
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = Color.White.copy(alpha = 0.22f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = MuviSpacing.md, bottom = MuviSpacing.md)
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    Icons.Filled.PlayArrow,
-                    contentDescription = "Play ${parseCleanTitle(video.title).title}",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (resumed) {
-                        "Resume ${formatDuration(video.positionMs)}"
-                    } else {
-                        "Play"
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = FontWeight.Bold
-                    ),
-                    color = Color.White
                 )
             }
         }
@@ -1994,21 +1972,6 @@ private fun ViewModeToggle(
                 }
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = when {
-                mode == VideoViewMode.COMPACT && inFolder ->
-                    "Yo folder ko view save baschha — long-press garda Details khulchha"
-                mode == VideoViewMode.COMPACT ->
-                    "View save baschha — long-press garda Details khulchha"
-                inFolder ->
-                    "Yo folder ko view save baschha — feri kholda pani yahi dekhinechha"
-                else ->
-                    "View save baschha — feri kholda pani yahi dekhinechha"
-            },
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-            color = MuviColors.TextMuted
-        )
     }
 }
 

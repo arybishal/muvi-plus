@@ -117,14 +117,9 @@ fun MuviRoot(
         Scaffold(
             containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            bottomBar = {
-                if (showBottomBar) {
-                    MuviDock(
-                        currentRoute = currentRoute,
-                        onSelect = { dest -> navigateTab(dest) }
-                    )
-                }
-            }
+            // No Scaffold bottomBar: the glass dock overlays the content
+            // so posters scroll underneath it (Liquid Glass control layer).
+            bottomBar = {}
         ) { inner ->
             val animMs = if (reduced) 0 else 150
             NavHost(
@@ -210,6 +205,15 @@ fun MuviRoot(
             }
         }
 
+        if (showBottomBar) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                MuviDock(
+                    currentRoute = currentRoute,
+                    onSelect = { dest -> navigateTab(dest) }
+                )
+            }
+        }
+
         if (showEngineSettings) {
             EngineSettingsSheet(
                 engine = downloads,
@@ -232,10 +236,10 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
         // Liquid Glass capsule: translucent, specular border, soft shadow.
         Surface(
             shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.82f),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.66f),
             border = BorderStroke(
                 1.dp,
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
             ),
             shadowElevation = if (reduced) 0.dp else 16.dp,
             modifier = Modifier.fillMaxWidth()
@@ -243,7 +247,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(58.dp)
                     .padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -257,17 +261,17 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                         label = "navTint"
                     )
                     val weight by animateFloatAsState(
-                        targetValue = if (selected) 1.7f else 1f,
+                        targetValue = if (selected) 1.45f else 1f,
                         animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
                         label = "navWeight"
                     )
                     Row(
                         modifier = Modifier
                             .weight(weight)
-                            .height(48.dp)
+                            .height(42.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                if (selected) MaterialTheme.colorScheme.primary
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.94f)
                                 else Color.Transparent
                             )
                             .clickable { onSelect(dest) }

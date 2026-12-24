@@ -304,8 +304,8 @@ fun MuviSegmentedTabs(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MuviRadius.pill))
-            .background(MuviColors.Surface)
-            .border(1.dp, MuviColors.BorderSubtle, RoundedCornerShape(MuviRadius.pill))
+            .background(MuviColors.Glass)
+            .border(1.dp, MuviColors.GlassBorder, RoundedCornerShape(MuviRadius.pill))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -315,7 +315,7 @@ fun MuviSegmentedTabs(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(MuviRadius.pill))
-                    .background(if (selected) MuviColors.HeroGradient else SolidColor(Color.Transparent))
+                    .background(if (selected) MuviColors.Accent else Color.Transparent)
                     .clickable { onSelect(index) }
                     .padding(vertical = 9.dp, horizontal = 8.dp),
                 contentAlignment = Alignment.Center
@@ -325,7 +325,7 @@ fun MuviSegmentedTabs(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     ),
-                    color = if (selected) Color.White else MuviColors.TextSecondary,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MuviColors.TextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center

@@ -192,7 +192,7 @@ fun SettingsScreen(
         }
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),
+            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = MuviSpacing.sm, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(MuviSpacing.md),
         ) {
 
