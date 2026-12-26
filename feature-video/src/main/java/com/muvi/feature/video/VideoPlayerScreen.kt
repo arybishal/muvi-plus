@@ -1356,7 +1356,9 @@ private fun PlayerOverlay(
                 )
             }
             Text(
-                text = controller.item?.title ?: "Video",
+                text = remember(controller.item?.title) {
+                    parseCleanTitle(controller.item?.title ?: "Video").title
+                },
                 style = titleStyle,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1530,6 +1532,17 @@ private fun PlayerOverlay(
                 ) {
                     // Equal-weight side groups keep play/pause centred.
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    // Lock at the far bottom-left (user placement): one tap,
+                    // no menu, so mistouches while watching are blocked.
+                    // Prev / play-pause / next stay in the centre cluster.
+                    OverlayIconButton(
+                        icon = Icons.Filled.Lock,
+                        description = "Lock screen",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onLock
+                    )
                     OverlayIconButton(
                         icon = if (subtitlesOn) {
                             Icons.Outlined.Subtitles
@@ -1588,16 +1601,6 @@ private fun PlayerOverlay(
                         )
                     }
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                    // Lock sits right beside play/pause: one tap, no menu,
-                    // so mistouches while watching are blocked.
-                    OverlayIconButton(
-                        icon = Icons.Filled.Lock,
-                        description = "Lock screen",
-                        tint = overlayFg,
-                        iconSize = iconSize,
-                        modifier = Modifier.weight(1f),
-                        onClick = onLock
-                    )
                     if (controller.queue.size > 1) {
                         OverlayIconButton(
                             icon = Icons.Filled.SkipNext,
@@ -1610,6 +1613,10 @@ private fun PlayerOverlay(
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
+                    // Balance slot (lock moved to far left): keeps
+                    // prev / play-pause / next exactly centred and the
+                    // overflow button at the far right.
+                    Spacer(Modifier.weight(1f))
                     // Speed front icon: tap cycles common speeds with HUD,
                     // long-press opens the full speed list.
                     OverlayIconButton(
