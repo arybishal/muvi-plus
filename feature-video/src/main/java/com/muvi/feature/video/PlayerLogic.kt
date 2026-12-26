@@ -196,3 +196,10 @@ internal fun continueWatchingOrder(items: List<VideoItem>, cap: Int = 20): List<
         .sortedWith(compareByDescending<VideoItem> { it.lastPlayedAt }.thenByDescending { it.dateAdded })
         .distinctBy { it.id }
         .take(cap)
+
+/** Front speed-button cycle: common speeds only; full list stays in the sheet (long-press). */
+internal val SpeedCyclePresets = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+/** Next speed in the front-button cycle; off-cycle speeds jump to the next higher preset. */
+internal fun nextSpeed(current: Float): Float =
+    SpeedCyclePresets.firstOrNull { it > current + 0.001f } ?: SpeedCyclePresets.first()

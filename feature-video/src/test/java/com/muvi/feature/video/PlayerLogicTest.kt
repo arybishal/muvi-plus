@@ -181,4 +181,13 @@ class PlayerLogicTest {
         assertFalse(isContinueWatching(570_000L, 600_000L)) // 95%
         assertTrue(isContinueWatching(60_000L, 0L)) // unknown duration
     }
+
+    @Test
+    fun `front speed button cycles common speeds and wraps`() {
+        assertEquals(1.25f, nextSpeed(1f))
+        assertEquals(2f, nextSpeed(1.5f))
+        assertEquals(0.5f, nextSpeed(2f)) // wraps
+        assertEquals(1f, nextSpeed(0.9f)) // off-cycle -> next higher
+        assertEquals(0.5f, nextSpeed(4f)) // sheet-only speed wraps to start
+    }
 }

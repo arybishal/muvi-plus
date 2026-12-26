@@ -258,6 +258,9 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(controller.item?.id) {
+        // Screen lock never carries into a new video.
+        isLocked = false
+        unlockPillVisible = false
         panX = 0f
         panY = 0f
         seekAccumulator.reset()
@@ -919,6 +922,19 @@ fun VideoPlayerScreen(
                     bumpControls()
                 },
                 onPip = { enterPip() },
+                onLock = {
+                    isLocked = true
+                    controlsVisible = false
+                    unlockPillVisible = true
+                },
+                onSpeed = {
+                    val speed = nextSpeed(controller.speed)
+                    controller.setSpeed(speed)
+                    showHud("${trimmed(speed)}×")
+                    bumpControls()
+                },
+                onSpeedLongPress = { sheet = PlayerSheet.SPEED },
+                onAudio = { sheet = PlayerSheet.AUDIO },
                 onOverflow = { sheet = PlayerSheet.OVERFLOW },
                 onSeek = { target ->
                     controller.seekTo(target)
@@ -1289,6 +1305,10 @@ private fun PlayerOverlay(
     onNext: () -> Unit,
     onRotate: () -> Unit,
     onPip: () -> Unit,
+    onLock: () -> Unit,
+    onSpeed: () -> Unit,
+    onSpeedLongPress: () -> Unit,
+    onAudio: () -> Unit,
     onOverflow: () -> Unit,
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit
@@ -1344,15 +1364,16 @@ private fun PlayerOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(horizontal = 60.dp)
+                    .padding(start = 56.dp, end = 140.dp)
             )
-            if (controller.sleepMinutes > 0) {
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .padding(end = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // Front icons (one tap, no menu): audio track, rotate, PiP.
+            Row(
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (controller.sleepMinutes > 0) {
                     Icon(
                         Icons.Outlined.Timer,
                         contentDescription = "Sleep timer",
@@ -1364,7 +1385,34 @@ private fun PlayerOverlay(
                         formatPlayerTime(controller.sleepRemainingMs),
                         style = timeStyle.copy(fontSize = 12.sp)
                     )
+                    Spacer(Modifier.width(4.dp))
                 }
+                if (controller.audioTracks().size > 1) {
+                    OverlayIconButton(
+                        icon = Icons.Outlined.Audiotrack,
+                        description = "Audio track",
+                        tint = overlayFg,
+                        iconSize = 22.dp,
+                        modifier = Modifier.width(42.dp),
+                        onClick = onAudio
+                    )
+                }
+                OverlayIconButton(
+                    icon = Icons.Outlined.ScreenRotation,
+                    description = "Rotate screen (landscape / portrait)",
+                    tint = overlayFg,
+                    iconSize = 22.dp,
+                    modifier = Modifier.width(42.dp),
+                    onClick = onRotate
+                )
+                OverlayIconButton(
+                    icon = Icons.Outlined.PictureInPictureAlt,
+                    description = "Picture in picture",
+                    tint = overlayFg,
+                    iconSize = 22.dp,
+                    modifier = Modifier.width(42.dp),
+                    onClick = onPip
+                )
             }
         }
 
@@ -1540,6 +1588,16 @@ private fun PlayerOverlay(
                         )
                     }
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    // Lock sits right beside play/pause: one tap, no menu,
+                    // so mistouches while watching are blocked.
+                    OverlayIconButton(
+                        icon = Icons.Filled.Lock,
+                        description = "Lock screen",
+                        tint = overlayFg,
+                        iconSize = iconSize,
+                        modifier = Modifier.weight(1f),
+                        onClick = onLock
+                    )
                     if (controller.queue.size > 1) {
                         OverlayIconButton(
                             icon = Icons.Filled.SkipNext,
@@ -1552,21 +1610,16 @@ private fun PlayerOverlay(
                     } else {
                         Spacer(Modifier.weight(1f))
                     }
+                    // Speed front icon: tap cycles common speeds with HUD,
+                    // long-press opens the full speed list.
                     OverlayIconButton(
-                        icon = Icons.Outlined.ScreenRotation,
-                        description = "Rotate screen (landscape / portrait)",
-                        tint = overlayFg,
+                        icon = Icons.Outlined.Speed,
+                        description = "Playback speed ${trimmed(controller.speed)}×",
+                        tint = if (controller.speed != 1f) MuviOrange else overlayFg,
                         iconSize = iconSize,
                         modifier = Modifier.weight(1f),
-                        onClick = onRotate
-                    )
-                    OverlayIconButton(
-                        icon = Icons.Outlined.PictureInPictureAlt,
-                        description = "Picture in picture",
-                        tint = overlayFg,
-                        iconSize = iconSize,
-                        modifier = Modifier.weight(1f),
-                        onClick = onPip
+                        onClick = onSpeed,
+                        onLongClick = onSpeedLongPress
                     )
                     OverlayIconButton(
                         icon = Icons.Filled.MoreVert,
@@ -2090,20 +2143,6 @@ private fun OverflowSheet(
     onScreenshot: () -> Unit,
     onHud: (String) -> Unit
 ) {    SheetSectionLabel("Playback")
-    SheetRow(
-        icon = Icons.Outlined.Speed,
-        title = "Playback speed",
-        value = "${trimmed(controller.speed)}×",
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.SPEED) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.AspectRatio,
-        title = "Aspect ratio",
-        value = controller.aspect.label,
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.ASPECT) }
-    )
     if (controller.chapters.isNotEmpty()) {
         SheetRow(
             icon = Icons.AutoMirrored.Filled.List,
@@ -2218,17 +2257,6 @@ private fun OverflowSheet(
     SheetSectionLabel("Subtitles")
     SheetRow(
         icon = Icons.Outlined.Subtitles,
-        title = "Subtitles",
-        value = if (controller.subtitleDisabled) {
-            "Off"
-        } else {
-            controller.subtitleTracks().firstOrNull { it.selected }?.label ?: "Off"
-        },
-        showChevron = true,
-        onClick = { onSheet(PlayerSheet.SUBTITLES) }
-    )
-    SheetRow(
-        icon = Icons.Outlined.Subtitles,
         title = "Subtitle size & style",
         value = "${subtitleSizeLabel(controller.subtitleSize)} · " +
             controller.subtitleStyle.label,
@@ -2242,18 +2270,6 @@ private fun OverflowSheet(
         value = frameRateMode.label,
         showChevron = true,
         onClick = { onSheet(PlayerSheet.FRAME_RATE) }
-    )
-    SheetRow(
-        icon = Icons.Filled.Lock,
-        title = "Lock screen",
-        value = null,
-        onClick = onLock
-    )
-    SheetRow(
-        icon = Icons.Outlined.ScreenRotation,
-        title = "Rotate screen",
-        value = null,
-        onClick = onRotate
     )
     SheetRow(
         icon = Icons.Outlined.Screenshot,
