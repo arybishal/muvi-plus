@@ -216,6 +216,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var deletingFolder by remember { mutableStateOf<Pair<String, List<VideoItem>>?>(null) }
     var deleting by remember { mutableStateOf<List<VideoItem>?>(null) }
     var pendingRetry by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var pendingDenied by remember { mutableStateOf<(() -> Unit)?>(null) }
     var initialLoadDone by remember { mutableStateOf(false) }
 
     // One back press = one step back. Without this the system back pops the
@@ -243,14 +244,23 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
 
     val consentLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
         val retry = pendingRetry
+        val denied = pendingDenied
         pendingRetry = null
-        if (result.resultCode == Activity.RESULT_OK && retry != null) retry() else showToast("Permission denied")
+        pendingDenied = null
+        if (result.resultCode == Activity.RESULT_OK && retry != null) {
+            retry()
+        } else if (denied != null) {
+            denied()
+        } else {
+            showToast("Permission denied")
+            refresh()
+        }
     }
 
     fun renameVideo(video: VideoItem, newName: String, allowConsent: Boolean = true) {
         scope.launch {
             when (val result = repository.renameVideo(video, newName)) {
-                VideoFileResult.Success -> {
+                is VideoFileResult.Success -> {
                     // Live update first, then rescan reconciles with storage.
                     items = items.map { if (it.id == video.id) it.copy(title = newName.trim()) else it }
                     renaming = null
@@ -279,7 +289,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         val rest = targets.drop(1)
         scope.launch {
             when (val result = repository.deleteVideo(head)) {
-                VideoFileResult.Success -> {
+                is VideoFileResult.Success -> {
                     items = items.filterNot { it.id == head.id }
                     deleteVideos(rest, allowConsent)
                 }
@@ -302,7 +312,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         val trimmed = newName.trim()
         scope.launch {
             when (val result = repository.renameFolder(videos, trimmed)) {
-                VideoFileResult.Success -> {
+                is VideoFileResult.Success -> {
                     // Live rename in the list, then rescan reconciles with storage.
                     val ids = videos.map { it.id }.toSet()
                     items = items.map { if (it.id in ids) it.copy(folder = trimmed) else it }
@@ -322,26 +332,36 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         }
     }
 
-    fun deleteFolder(folder: String, videos: List<VideoItem>, allowConsent: Boolean = true) {
+    fun deleteFolder(folder: String, videos: List<VideoItem>, consentRoundsLeft: Int = 4) {
         // Optimistic: the folder disappears from the list immediately; a denied consent
-        // or failure restores it via rescan below.
+        // or failure restores it via rescan below. Consent is requested before anything
+        // is deleted, so denying it leaves every file in place.
         val ids = videos.map { it.id }.toSet()
         items = items.filterNot { it.id in ids }
         if (selectedFolder == folder) selectedFolder = null
         scope.launch {
             when (val result = repository.deleteFolder(videos)) {
-                VideoFileResult.Success -> {
-                    showToast("Folder \"$folder\" deleted")
+                is VideoFileResult.Success -> {
+                    repository.invalidateVideoScan()
+                    showToast("Folder \"$folder\" deleted (${result.deletedCount} videos)")
                     refresh()
                 }
-                is VideoFileResult.NeedsConsent -> if (allowConsent) {
-                    pendingRetry = { deleteFolder(folder, videos, allowConsent = false) }
+                is VideoFileResult.NeedsConsent -> if (consentRoundsLeft > 0) {
+                    // One consent round per storage volume; retry may ask for the next.
+                    pendingRetry = { deleteFolder(folder, videos, consentRoundsLeft - 1) }
+                    pendingDenied = {
+                        repository.invalidateVideoScan()
+                        showToast("Permission denied — folder not deleted")
+                        refresh()
+                    }
                     consentLauncher.launch(IntentSenderRequest.Builder(result.intentSender).build())
                 } else {
+                    repository.invalidateVideoScan()
                     showToast("Permission denied — folder not deleted")
                     refresh()
                 }
                 is VideoFileResult.Failure -> {
+                    repository.invalidateVideoScan()
                     showToast(result.message)
                     refresh()
                 }

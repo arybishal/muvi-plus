@@ -18,6 +18,9 @@ import com.muvi.core.model.SourceType
 import com.muvi.core.model.VideoItem
 import com.muvi.core.model.NetworkServer
 import com.muvi.core.model.VideoPlaylist
+import com.muvi.core.common.DeleteItemKind
+import com.muvi.core.common.DeletePlanItem
+import com.muvi.core.common.nextDeleteConsentGroup
 import com.muvi.core.storage.MediaStoreScanner
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -27,7 +30,8 @@ import java.io.File
 
 /** Result of a rename or delete on a video file. */
 sealed interface VideoFileResult {
-    data object Success : VideoFileResult
+    /** [deletedCount] is how many videos were actually deleted (delete calls only). */
+    data class Success(val deletedCount: Int = 0) : VideoFileResult
     /** Android asks the user to allow the change to this file. Retry the call after consent. */
     data class NeedsConsent(val intentSender: IntentSender) : VideoFileResult
     data class Failure(val message: String) : VideoFileResult
@@ -106,7 +110,7 @@ class MediaRepository(context: Context) {
                         MediaScannerConnection.scanFile(appContext, arrayOf(target.absolutePath), null, null)
                         db.renameVideo(item.id, displayName)
                         lastVideoScanAt = null
-                        return@withContext VideoFileResult.Success
+                        return@withContext VideoFileResult.Success()
                     }
                 }
                 try {
@@ -136,7 +140,7 @@ class MediaRepository(context: Context) {
             else -> db.renameVideo(item.id, displayName)
         }
         lastVideoScanAt = null
-        VideoFileResult.Success
+        VideoFileResult.Success()
     }
 
     /**
@@ -145,6 +149,20 @@ class MediaRepository(context: Context) {
      */
     suspend fun deleteVideo(item: VideoItem): VideoFileResult = withContext(Dispatchers.IO) {
         val uri = Uri.parse(item.uri)
+        // Android 11+: consent BEFORE attempting the delete. Trying first throws a plain
+        // SecurityException for media this app does not own, with no recoverable action.
+        if (Build.VERSION.SDK_INT >= 30 && uri.scheme?.lowercase() == ContentResolver.SCHEME_CONTENT) {
+            val plan = listOf(classifyForDelete(item))
+            val group = nextDeleteConsentGroup(plan, Build.VERSION.SDK_INT)
+            if (group != null) {
+                batchConsent(listOf(uri), write = false)?.let {
+                    return@withContext VideoFileResult.NeedsConsent(it)
+                }
+                return@withContext VideoFileResult.Failure(
+                    "Android would not show the delete permission for this file — nothing was deleted"
+                )
+            }
+        }
         when (uri.scheme?.lowercase()) {
             ContentResolver.SCHEME_CONTENT -> {
                 try {
@@ -168,9 +186,8 @@ class MediaRepository(context: Context) {
         }
         db.deleteMedia(item.id)
         lastVideoScanAt = null
-        VideoFileResult.Success
+        VideoFileResult.Success(deletedCount = 1)
     }
-
 
     /**
      * Renames a folder by moving its videos to a sibling folder with the new name
@@ -229,42 +246,127 @@ class MediaRepository(context: Context) {
         }
         db.renameFolder(videos.map { it.id }, trimmed)
         lastVideoScanAt = null
-        VideoFileResult.Success
+        VideoFileResult.Success()
     }
 
     /**
-     * Deletes every video in a folder from storage and the library. On Android 11+ a single
-     * system consent covers the batch (the system performs the delete; the retry call then
-     * just cleans the library rows). Never throws, never silent: failures come back as
-     * [VideoFileResult.Failure]/[VideoFileResult.NeedsConsent].
+     * Deletes every video in a folder from storage and the library. Consent for media this
+     * app does not own is requested BEFORE anything is deleted (Android 11+ batch consent,
+     * one volume per round; the system performs those deletes and the retry call cleans the
+     * library rows). Denied consent therefore deletes nothing. Never throws, never silent,
+     * never fake success: partial results report the exact count deleted.
      */
     suspend fun deleteFolder(videos: List<VideoItem>): VideoFileResult = withContext(Dispatchers.IO) {
-        if (videos.isEmpty()) return@withContext VideoFileResult.Success
-        val contentUris = videos.map { Uri.parse(it.uri) }.filter { it.scheme?.lowercase() == ContentResolver.SCHEME_CONTENT }
-        try {
-            for (video in videos) {
-                val uri = Uri.parse(video.uri)
+        if (videos.isEmpty()) return@withContext VideoFileResult.Success(deletedCount = 0)
+
+        // Preflight, before deleting ANYTHING: on Android 11+ media this app does not own
+        // needs one system consent for the whole batch (per volume). The old code deleted
+        // owned files first, hit a plain SecurityException midway, then tried to build the
+        // consent from a list that already contained deleted rows — that failed and the
+        // user got "Permission is needed to delete this folder" with some files already gone.
+        val plan = videos.map { classifyForDelete(it) }
+        val consentGroup = nextDeleteConsentGroup(plan, Build.VERSION.SDK_INT)
+        if (consentGroup != null) {
+            val byId = videos.associateBy { it.id }
+            val uris = consentGroup.mapNotNull { byId[it]?.let { video -> Uri.parse(video.uri) } }
+            batchConsent(uris, write = false)?.let {
+                return@withContext VideoFileResult.NeedsConsent(it)
+            }
+            return@withContext VideoFileResult.Failure(
+                "Android would not show the delete permission for this folder — nothing was deleted"
+            )
+        }
+
+        // file:// rows we plainly cannot remove fail up front, still before any delete.
+        for (video in videos) {
+            val uri = Uri.parse(video.uri)
+            if (uri.scheme?.lowercase() == ContentResolver.SCHEME_FILE) {
+                val file = uri.path?.let { File(it) }
+                if (file != null && file.exists() && file.parentFile?.canWrite() == false) {
+                    return@withContext VideoFileResult.Failure(
+                        "Could not delete \"${video.title}\" — nothing was deleted"
+                    )
+                }
+            }
+        }
+
+        val deleted = mutableListOf<VideoItem>()
+        var failure: String? = null
+        for (video in videos) {
+            val uri = Uri.parse(video.uri)
+            try {
                 when (uri.scheme?.lowercase()) {
                     ContentResolver.SCHEME_CONTENT -> appContext.contentResolver.delete(uri, null, null)
                     ContentResolver.SCHEME_FILE -> uri.path?.let { path ->
                         val file = File(path)
                         if (file.exists() && !file.delete()) {
-                            return@withContext VideoFileResult.Failure("Could not delete \"${video.title}\"")
+                            failure = "Could not delete \"${video.title}\""
                         }
                     }
-                    else -> Unit
+                    else -> Unit // stream/network row: library entry only
                 }
+            } catch (e: SecurityException) {
+                // Android 10 recoverable consent, or an unexpected refusal. Report honestly
+                // how far the batch got instead of claiming the folder is gone.
+                consentFor(e)?.let { sender ->
+                    if (deleted.isEmpty()) return@withContext VideoFileResult.NeedsConsent(sender)
+                    return@withContext finishPartialDelete(
+                        deleted, videos.size, "Permission is needed to delete \"${video.title}\""
+                    )
+                }
+                failure = "Permission is needed to delete \"${video.title}\""
+            } catch (e: Exception) {
+                failure = e.message ?: "Could not delete \"${video.title}\""
             }
-        } catch (e: SecurityException) {
-            batchConsent(contentUris, write = false)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
-            consentFor(e)?.let { return@withContext VideoFileResult.NeedsConsent(it) }
-            return@withContext VideoFileResult.Failure("Permission is needed to delete this folder")
-        } catch (e: Exception) {
-            return@withContext VideoFileResult.Failure(e.message ?: "Could not delete this folder")
+            if (failure != null) break
+            deleted += video
+        }
+        val reason = failure
+        if (reason != null) {
+            return@withContext finishPartialDelete(deleted, videos.size, reason)
         }
         videos.forEach { db.deleteMedia(it.id) }
         lastVideoScanAt = null
-        VideoFileResult.Success
+        VideoFileResult.Success(deletedCount = videos.size)
+    }
+
+    /** Cleans library rows for what really was deleted and reports the partial result. */
+    private suspend fun finishPartialDelete(
+        deleted: List<VideoItem>,
+        total: Int,
+        reason: String,
+    ): VideoFileResult {
+        deleted.forEach { db.deleteMedia(it.id) }
+        lastVideoScanAt = null
+        return if (deleted.isEmpty()) {
+            VideoFileResult.Failure("$reason — nothing was deleted")
+        } else {
+            VideoFileResult.Failure("$reason — ${deleted.size} of $total videos were deleted")
+        }
+    }
+
+    /**
+     * Classifies one video for a delete batch by MediaStore ownership. A row that no
+     * longer exists (the system deleted it after consent) needs no consent again.
+     */
+    private fun classifyForDelete(video: VideoItem): DeletePlanItem {
+        val uri = Uri.parse(video.uri)
+        if (uri.scheme?.lowercase() != ContentResolver.SCHEME_CONTENT || uri.authority != "media") {
+            return DeletePlanItem(video.id, DeleteItemKind.DIRECT)
+        }
+        if (Build.VERSION.SDK_INT < 29) return DeletePlanItem(video.id, DeleteItemKind.DIRECT)
+        val owner = runCatching {
+            appContext.contentResolver.query(
+                uri, arrayOf(MediaStore.MediaColumns.OWNER_PACKAGE_NAME), null, null, null,
+            )?.use { c -> if (c.moveToFirst()) c.getString(0) else GONE } ?: GONE
+        }.getOrDefault(null)
+        val volume = runCatching { MediaStore.getVolumeName(uri) }.getOrDefault("external")
+        val kind = when {
+            owner == GONE -> DeleteItemKind.ALREADY_GONE
+            owner == appContext.packageName -> DeleteItemKind.OWNED
+            else -> DeleteItemKind.NEEDS_CONSENT
+        }
+        return DeletePlanItem(video.id, kind, volume)
     }
 
     private fun relativePathOf(uri: Uri): String = runCatching {
@@ -349,6 +451,8 @@ class MediaRepository(context: Context) {
         if (Build.VERSION.SDK_INT >= 33) android.Manifest.permission.READ_MEDIA_VIDEO else android.Manifest.permission.READ_EXTERNAL_STORAGE
 
     private companion object {
+        private const val GONE = "\u0000gone"
+
         /** How long a completed scan stays fresh for the next screen entry. */
         const val SCAN_TTL_MS = 15_000L
     }
