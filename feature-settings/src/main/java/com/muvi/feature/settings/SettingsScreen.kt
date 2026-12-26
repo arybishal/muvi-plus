@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muvi.core.datastore.MuviPreferences
+import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.designsystem.components.MuviDivider
 import com.muvi.designsystem.components.MuviLogo
 import com.muvi.designsystem.components.MuviGhostButton
@@ -744,20 +745,7 @@ private fun ToggleRow(
                 color = MuviColors.TextSecondary,
             )
         }
-        val scheme = MaterialTheme.colorScheme
-        val switchColors = SwitchDefaults.colors(
-            checkedThumbColor = scheme.onPrimary,
-            checkedTrackColor = scheme.primary,
-            uncheckedThumbColor = scheme.onSurfaceVariant,
-            uncheckedTrackColor = scheme.surfaceContainerHigh,
-            uncheckedBorderColor = MuviColors.Border,
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            enabled = enabled,
-            colors = switchColors,
-        )
+        MuviGlassSwitch(checked = checked, onCheckedChange = onCheckedChange, enabled = enabled)
     }
 }
 

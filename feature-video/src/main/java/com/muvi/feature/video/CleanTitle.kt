@@ -4,5 +4,5 @@ package com.muvi.feature.video
 // titles as Videos (v1.0.13 Library showed raw dotted file names).
 internal typealias CleanTitle = com.muvi.core.common.CleanTitle
 
-internal fun parseCleanTitle(rawName: String): CleanTitle =
-    com.muvi.core.common.parseCleanTitle(rawName)
+internal fun parseCleanTitle(rawName: String, folder: String? = null): CleanTitle =
+    com.muvi.core.common.parseCleanTitle(rawName, folder)

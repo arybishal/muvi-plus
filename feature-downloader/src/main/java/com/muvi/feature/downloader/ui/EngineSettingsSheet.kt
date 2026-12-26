@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.feature.downloader.engine.DownloadPreset
 import com.muvi.feature.downloader.engine.EngineSettings
 import com.muvi.feature.downloader.engine.MediaEngine
@@ -331,6 +332,6 @@ private fun SectionTitle(text: String) {
 private fun SettingSwitch(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        MuviGlassSwitch(checked = checked, onCheckedChange = onChange)
     }
 }

@@ -111,6 +111,7 @@ import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
+import com.muvi.designsystem.components.MuviGlassSegmented
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
 import com.muvi.designsystem.components.MuviMediaThumbnail
@@ -1331,7 +1332,7 @@ private fun ShelfRow(
     onLongClick: (VideoItem) -> Unit,
 ) {
     LazyRow(
-        contentPadding = PaddingValues(end = 16.dp),
+        contentPadding = PaddingValues(start = 2.dp, end = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
     ) {
         items(videos, key = { "$keyPrefix-${it.id}" }) { video ->
@@ -1409,7 +1410,7 @@ private fun HeroCard(video: VideoItem, selected: Boolean, selectionMode: Boolean
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = parseCleanTitle(video.title).title,
+                text = parseCleanTitle(video.title, video.folder).title,
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 2,
@@ -1418,20 +1419,21 @@ private fun HeroCard(video: VideoItem, selected: Boolean, selectionMode: Boolean
             Spacer(Modifier.height(6.dp))
             // Metadata and Resume share one row: the pill can never
             // overlap/clip the metadata text (v1.0.13 screenshot bug).
+            // Metadata full width, wraps — never truncated (v1.0.18
+            // screenshot: "9:18 wat..."). Folder is in the title now.
+            Text(
+                text = listOfNotNull(
+                    formatDuration(video.durationMs).takeIf { video.durationMs > 0L },
+                    if (resumed) "${formatDuration(video.positionMs)} watched" else null,
+                    parseCleanTitle(video.title, video.folder).detailsLine()
+                        .takeIf { it.isNotBlank() }
+                ).joinToString(" • "),
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.85f),
+                maxLines = 2
+            )
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = listOfNotNull(
-                        formatDuration(video.durationMs).takeIf { video.durationMs > 0L },
-                        video.folder.takeIf { it.isNotBlank() },
-                        if (resumed) "${formatDuration(video.positionMs)} watched" else null
-                    ).joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.85f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(10.dp))
                 Surface(
                     shape = RoundedCornerShape(50),
                     color = Color.White.copy(alpha = 0.22f),
@@ -1443,7 +1445,7 @@ private fun HeroCard(video: VideoItem, selected: Boolean, selectionMode: Boolean
                     ) {
                         Icon(
                             Icons.Filled.PlayArrow,
-                            contentDescription = "Play ${parseCleanTitle(video.title).title}",
+                            contentDescription = "Play ${parseCleanTitle(video.title, video.folder).title}",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
                         )
@@ -1499,15 +1501,17 @@ private fun VideoShelfCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = parseCleanTitle(video.title).title,
+            modifier = Modifier.padding(horizontal = 2.dp),
+            text = parseCleanTitle(video.title, video.folder).title,
             style = MaterialTheme.typography.titleSmall,
             color = MuviColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
         Text(
+            modifier = Modifier.padding(horizontal = 2.dp),
             // Duration lives on the thumbnail badge only; details here.
-            text = parseCleanTitle(video.title).detailsLine(
+            text = parseCleanTitle(video.title, video.folder).detailsLine(
                 video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) }
             ).ifBlank { "Video" },
             style = MaterialTheme.typography.labelSmall,
@@ -1609,7 +1613,7 @@ private fun VideoListItem(
     onDelete: () -> Unit,
     onShare: () -> Unit
 ) {
-    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -1683,7 +1687,7 @@ private fun VideoPosterCard(
     onDelete: () -> Unit,
     onShare: () -> Unit
 ) {
-    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
@@ -1763,7 +1767,7 @@ private fun VideoCompactRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
-    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
     val shape = RoundedCornerShape(
         topStart = if (first) 18.dp else 0.dp,
         topEnd = if (first) 18.dp else 0.dp,
@@ -1995,61 +1999,17 @@ private fun ViewModeToggle(
     inFolder: Boolean,
     onSelect: (VideoViewMode) -> Unit
 ) {
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = MuviSpacing.md)
             .padding(bottom = MuviSpacing.sm)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(
-                    if (dark) Color(0xFF1E1E21).copy(alpha = 0.82f)
-                    else Color(0xFFE8E4F4).copy(alpha = 0.9f)
-                )
-                .border(
-                    1.dp,
-                    if (dark) Color.White.copy(alpha = 0.14f)
-                    else Color(0xFF55478C).copy(alpha = 0.18f),
-                    RoundedCornerShape(14.dp)
-                )
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            VideoViewMode.entries.forEach { option ->
-                val selected = option == mode
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(
-                            when {
-                                selected && dark -> MuviColors.Accent.copy(alpha = 0.88f)
-                                selected -> Color.White
-                                else -> Color.Transparent
-                            }
-                        )
-                        .clickable { onSelect(option) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = option.label,
-                        style = MaterialTheme.typography.labelLarge.copy(
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                        ),
-                        color = when {
-                            selected && dark -> Color(0xFF1A0E00)
-                            selected -> Color(0xFF55478C)
-                            else -> MuviColors.TextSecondary
-                        }
-                    )
-                }
-            }
-        }
+        MuviGlassSegmented(
+            options = VideoViewMode.entries.map { it.label },
+            selectedIndex = VideoViewMode.entries.indexOf(mode),
+            onSelect = { onSelect(VideoViewMode.entries[it]) }
+        )
     }
 }
 
@@ -2062,7 +2022,7 @@ private fun VideoDetailsSheet(
     onPlay: () -> Unit,
     onToggleWatched: () -> Unit
 ) {
-    val clean = remember(video.title) { parseCleanTitle(video.title) }
+    val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
     val watched = isWatched(video)
     val inProgress = isInProgress(video)
     ModalBottomSheet(onDismissRequest = onDismiss) {

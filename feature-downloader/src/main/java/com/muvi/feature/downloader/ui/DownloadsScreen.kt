@@ -80,6 +80,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.muvi.designsystem.components.MuviGlassChip
 import com.muvi.feature.downloader.engine.DownloadPreset
 import com.muvi.feature.downloader.engine.ErrorMessages
 import com.muvi.feature.downloader.engine.InspectResult
@@ -343,21 +344,10 @@ fun DownloadsScreen(
                         DownloadPreset.P480 to "480p",
                         DownloadPreset.MP3 to "Audio",
                     ).forEach { (preset, label) ->
-                        FilterChip(
+                        MuviGlassChip(
+                            label = label,
                             selected = settings.defaultPreset == preset,
                             onClick = { engine.updateSettings { it.copy(defaultPreset = preset) } },
-                            label = { Text(label) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
-                                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                selectedContainerColor = MaterialTheme.colorScheme.primary,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true, selected = settings.defaultPreset == preset,
-                                borderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f),
-                                selectedBorderColor = MaterialTheme.colorScheme.primary,
-                            ),
                         )
                     }
                 }

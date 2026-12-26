@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -421,9 +422,14 @@ private fun StorageCard(storage: StorageEstimate) {
             )
         }
         Spacer(Modifier.height(9.dp))
-        MuviGradientProgressBar(
-            progress = (storage.usedBytes.toFloat() / storage.totalBytes.toFloat()).coerceIn(0.02f, 1f),
-            height = 6.dp
+        // Single accent colour — no purple-orange gradient.
+        LinearProgressIndicator(
+            progress = {
+                (storage.usedBytes.toFloat() / storage.totalBytes.toFloat()).coerceIn(0.02f, 1f)
+            },
+            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+            color = MuviColors.Accent,
+            trackColor = MuviColors.SurfaceElevated,
         )
     }
 }

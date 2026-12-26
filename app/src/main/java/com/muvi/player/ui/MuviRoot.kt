@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -251,6 +252,11 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                 shape = RoundedCornerShape(32.dp),
                 backdrop = backdrop,
                 tint = MaterialTheme.colorScheme.surfaceContainerHigh,
+                // Readability over bright posters (v1.0.18 screenshot:
+                // inactive icons washed out in light mode). Blur stays.
+                surfaceAlpha = if (
+                    MaterialTheme.colorScheme.background.luminance() < 0.5f
+                ) 0.55f else 0.72f,
             )
         ) {
             Row(

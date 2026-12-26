@@ -45,7 +45,29 @@ private val NOISE = Regex(
     """(?i)(?<![A-Za-z0-9])(x264|x265|h\.?264|h\.?265|hevc|avc|av1|xvid|divx|10bit|8bit|hdr10\+?|hdr|dv|dolby|vision|atmos|aac|ac3|eac3|dts(?:-hd)?|mp3|opus|flac|truehd|5\.1|7\.1|2\.0|dual|multi|subbed|dubbed|esub|msub|proper|repack|internal|limited|uncut|extended|theatrical|directors?|cut|amzn|nf|dsnp|hmax|atvp|hulu|zee5|sonyliv|hotstar|jio|voot|mxplayer)(?![A-Za-z0-9])"""
 )
 
-fun parseCleanTitle(rawName: String): CleanTitle {
+private val GENERIC_FOLDERS = setOf(
+    "download", "downloads", "movie", "movies", "video", "videos", "dcim",
+    "camera", "screenrecorder", "screen recordings", "muvi", "telegram",
+    "whatsapp", "media", "storage", "emulated", "0", "android",
+)
+
+/** "barbarians s2" -> "Barbarians S2"; generic folders give null. */
+private fun folderShowName(folder: String?): String? {
+    val raw = folder?.trim()?.substringAfterLast('/')?.trim().orEmpty()
+    if (raw.isBlank() || raw.lowercase() in GENERIC_FOLDERS) return null
+    val cleaned = cleanWords(raw)
+    if (cleaned.isBlank() || cleaned.lowercase() in GENERIC_FOLDERS) return null
+    return cleaned.split(" ").joinToString(" ") { w ->
+        when {
+            w.matches(Regex("""(?i)s\d{1,2}""")) -> w.uppercase()
+            w.all { it.isLowerCase() || !it.isLetter() } ->
+                w.replaceFirstChar { it.uppercase() }
+            else -> w
+        }
+    }
+}
+
+fun parseCleanTitle(rawName: String, folder: String? = null): CleanTitle {
     val original = rawName.trim()
     if (original.isEmpty()) return CleanTitle(title = "Video")
 
@@ -74,7 +96,7 @@ fun parseCleanTitle(rawName: String): CleanTitle {
             episode = "S%02dE%02d".format(sx.groupValues[1].toInt(), sx.groupValues[2].toInt())
             titlePart = name.substring(0, sx.range.first)
         }
-        ep != null && ep.range.first > 0 -> {
+        ep != null -> {
             episode = "E%02d".format(ep.groupValues[1].toInt())
             titlePart = name.substring(0, ep.range.first)
         }
@@ -98,8 +120,19 @@ fun parseCleanTitle(rawName: String): CleanTitle {
         cleaned = cleaned.replace(Regex("""\b$year\b"""), " ")
             .replace(Regex("""\s+"""), " ").trim('-', ' ')
     }
-    val base = cleaned.ifBlank { cleanWords(name) }.ifBlank { original }
-    val title = if (episode != null) "$base — $episode" else base
+    // Episode-only file ("e02.mkv") in a show folder ("barbarians s2"):
+    // the folder is the show name -> "Barbarians S2 — E02".
+    val showFromFolder = folderShowName(folder)
+    val base = when {
+        cleaned.isNotBlank() -> cleaned
+        showFromFolder != null -> showFromFolder
+        episode != null -> episode
+        else -> cleanWords(name).ifBlank { original }
+    }
+    val title = when {
+        episode != null && base != episode -> "$base — $episode"
+        else -> base
+    }
     return CleanTitle(
         title = title,
         quality = quality,

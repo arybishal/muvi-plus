@@ -275,17 +275,7 @@ fun MuviSettingsToggleRow(
             Spacer(Modifier.height(2.dp))
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MuviColors.TextSecondary)
         }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = MuviColors.Accent,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = MuviColors.Border,
-                uncheckedBorderColor = MuviColors.Border
-            )
-        )
+        MuviGlassSwitch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
 
@@ -301,39 +291,12 @@ fun MuviSegmentedTabs(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
+    MuviGlassSegmented(
+        options = tabs,
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
         modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(MuviRadius.pill))
-            .background(MuviColors.Glass)
-            .border(1.dp, MuviColors.GlassBorder, RoundedCornerShape(MuviRadius.pill))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        tabs.forEachIndexed { index, label ->
-            val selected = index == selectedIndex
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(MuviRadius.pill))
-                    .background(if (selected) MuviColors.Accent else Color.Transparent)
-                    .clickable { onSelect(index) }
-                    .padding(vertical = 9.dp, horizontal = 8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-                    ),
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MuviColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center
-                )
-            }
-        }
-    }
+    )
 }
 
 @Composable

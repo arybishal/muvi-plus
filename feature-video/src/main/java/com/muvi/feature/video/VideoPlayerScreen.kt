@@ -147,6 +147,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.core.data.MediaRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -2544,16 +2545,7 @@ private fun SheetToggleRow(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
-            Switch(
-                checked = checked,
-                onCheckedChange = onCheckedChange,
-                colors = SwitchDefaults.colors(
-                    checkedThumbColor = Color.White,
-                    checkedTrackColor = MuviOrange,
-                    uncheckedThumbColor = MuviColors.TextSecondary,
-                    uncheckedTrackColor = MuviColors.Border
-                )
-            )
+            MuviGlassSwitch(checked = checked, onCheckedChange = onCheckedChange)
         }
     }
 }

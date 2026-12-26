@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.feature.downloader.engine.ArgsPolicy
 import com.muvi.feature.downloader.engine.AudioOption
 import com.muvi.feature.downloader.engine.DownloadOptions
@@ -355,7 +356,7 @@ private fun QualityRow(title: String, subtitle: String?, selected: Boolean, onCl
 private fun ToggleRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(title, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        MuviGlassSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
 

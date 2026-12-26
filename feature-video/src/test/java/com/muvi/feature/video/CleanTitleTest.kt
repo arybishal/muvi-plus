@@ -85,4 +85,23 @@ class CleanTitleTest {
             ViewPreferences.folderKey("spring fever") != ViewPreferences.folderKey("OnePiece"),
         )
     }
+
+    @Test
+    fun episodeOnlyFileUsesFolderShowName() {
+        assertEquals(
+            "Barbarians S2 — E02",
+            parseCleanTitle("e02.mkv", folder = "barbarians s2").title,
+        )
+        assertEquals(
+            "Barbarians S2 — E01",
+            parseCleanTitle("E01.mp4", folder = "Barbarians S2").title,
+        )
+        // Generic folder: no fake show name, episode still readable.
+        assertEquals("E02", parseCleanTitle("e02.mkv", folder = "Download").title)
+        // Real title in filename wins over folder.
+        assertEquals(
+            "Spring Fever — S01E07",
+            parseCleanTitle("Spring.Fever.S01E07.1080p.mkv", folder = "barbarians s2").title,
+        )
+    }
 }

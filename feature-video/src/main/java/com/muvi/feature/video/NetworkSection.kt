@@ -58,6 +58,7 @@ import com.muvi.core.data.MediaRepository
 import com.muvi.core.model.NetworkProtocol
 import com.muvi.core.model.NetworkServer
 import com.muvi.core.model.RemoteEntry
+import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
 import com.muvi.designsystem.components.MuviSurfaceCard
@@ -472,7 +473,7 @@ private fun AddServerDialog(onDismiss: () -> Unit, onSave: (NetworkServer) -> Un
                         Text("Anonymous access", style = MaterialTheme.typography.bodyMedium, color = MuviColors.TextPrimary)
                         Text("No user name or password", style = MaterialTheme.typography.bodySmall, color = MuviColors.TextMuted)
                     }
-                    Switch(checked = anonymous, onCheckedChange = { anonymous = it; problem = null })
+                    MuviGlassSwitch(checked = anonymous, onCheckedChange = { anonymous = it; problem = null })
                 }
                 if (!anonymous) {
                     OutlinedTextField(
