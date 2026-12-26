@@ -207,7 +207,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     var detailsFor by remember { mutableStateOf<VideoItem?>(null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var refreshing by remember { mutableStateOf(false) }
-    var selectionMode by rememberSaveable { mutableStateOf(false) }
+    var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var sortDialogOpen by remember { mutableStateOf(false) }
     var renaming by remember { mutableStateOf<VideoItem?>(null) }
@@ -402,7 +402,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     }
 
     fun toggleSelection(id: String) {
-        selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id
+        selectedIds = toggleSelectionSet(selectedIds, id)
     }
 
     fun enterSelection(id: String) {
@@ -503,18 +503,26 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 .thenByDescending { it.dateAdded }
         ).take(10)
     }
+    val shelves = remember(hero, continueWatching, trendingNow, recentlyAdded) {
+        dedupeShelves(hero?.id, continueWatching, trendingNow, recentlyAdded)
+    }
     val selectedVideos = remember(items, selectedIds) { items.filter { it.id in selectedIds } }
     val isListFilter = filter == VideoFilter.ALL || filter == VideoFilter.CONTINUE ||
         filter == VideoFilter.HISTORY || filter == VideoFilter.FOLDERS
     // Hero tile shows on All whatever the saved sort is — gating it on
     // Newest made it vanish once sort-by-name persisted.
-    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank() && !selectionMode
-    val listBottomSpace = if (selectionMode) 148.dp else 76.dp
+    // Hero+shelves stay during selection: removing them shifted the whole
+    // list, hid the selected shelf item and lost the scroll spot.
+    val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank()
+    val listBottomSpace = if (selectionMode) 196.dp else 112.dp
     // One shared LazyColumn state carried the scroll offset across tabs
     // (Continue -> Folders -> back landed mid-list). A fresh state per
     // tab/folder starts each at the top; the folder list keeps its own
     // state so Back from a folder returns to the same place.
     val listState = remember(filter, selectedFolder) { LazyListState() }
+    // Separate state per view: sharing one LazyListState between List and
+    // Compact (different item heights) caused overlap glitches on switch.
+    val compactState = remember(filter, selectedFolder) { LazyListState() }
     val gridState = remember(filter, selectedFolder) { LazyGridState() }
     val folderListState = rememberLazyListState()
 
@@ -590,7 +598,23 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     mode = viewMode,
                     inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
                     onSelect = { mode ->
-                        viewMode = mode
+                        if (mode != viewMode) {
+                            val index = when (viewMode) {
+                                VideoViewMode.GRID -> gridState.firstVisibleItemIndex
+                                VideoViewMode.COMPACT -> compactState.firstVisibleItemIndex
+                                VideoViewMode.LIST -> listState.firstVisibleItemIndex
+                            }
+                            viewMode = mode
+                            scope.launch {
+                                runCatching {
+                                    when (mode) {
+                                        VideoViewMode.GRID -> gridState.scrollToItem(index)
+                                        VideoViewMode.COMPACT -> compactState.scrollToItem(index)
+                                        VideoViewMode.LIST -> listState.scrollToItem(index)
+                                    }
+                                }
+                            }
+                        }
                         if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
                             ViewPreferences.saveForFolder(context, selectedFolder.orEmpty(), mode.name)
                         } else {
@@ -670,12 +694,17 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero",
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                            HeroCard(video = hero, selected = hero.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
                         }
                         item(key = "cinema-shelves", contentType = "shelves",
                             span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
-                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
+                            CinemaShelves(shelves.first, shelves.second, shelves.third,
+                                selectedIds, selectionMode,
+                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
                         }
                     }
                     items(filtered, key = { it.id }, contentType = { "video" }) { video ->
@@ -691,23 +720,30 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             onShare = { shareVideos(listOf(video)) }
                         )
                     }
-                    item { Spacer(Modifier.height(listBottomSpace)) }
+                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        Spacer(Modifier.height(listBottomSpace))
+                    }
                 }
 
                 viewMode == VideoViewMode.COMPACT -> LazyColumn(
-                    state = listState,
+                    state = compactState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
-                            HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                            HeroCard(video = hero, selected = hero.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
                             Spacer(Modifier.height(MuviSpacing.sm))
                         }
                         item(key = "cinema-shelves", contentType = "shelves") {
-                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
-                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
+                            CinemaShelves(shelves.first, shelves.second, shelves.third,
+                                selectedIds, selectionMode,
+                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
                             Spacer(Modifier.height(MuviSpacing.sm))
                         }
                     }
@@ -737,13 +773,18 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 ) {
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
-                            HeroCard(video = hero, onPlay = { onPlay(hero.id) })
+                            HeroCard(video = hero, selected = hero.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
                         }
                     }
                     if (isBrowsingAll && hero != null) {
                         item(key = "cinema-shelves", contentType = "shelves") {
-                            CinemaShelves(continueWatching, trendingNow, recentlyAdded,
-                                selectedIds, selectionMode, onPlay) { enterSelection(it.id) }
+                            CinemaShelves(shelves.first, shelves.second, shelves.third,
+                                selectedIds, selectionMode,
+                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
                         }
                         item {
                             Text(
@@ -778,7 +819,10 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 onRename = { selectedVideos.singleOrNull()?.let { renaming = it } },
                 onDelete = { deleting = selectedVideos },
                 onShare = { shareVideos(selectedVideos) },
+                // Above the floating glass dock (58dp + margins), never under it.
                 modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 0.dp)
+                    .padding(bottom = 92.dp)
             )
         }
     }
@@ -911,8 +955,10 @@ private fun SelectionActionBar(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = MuviColors.Surface,
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        // Tint only: selection bar lives inside recorded content, so
+        // real backdrop blur there would self-record (kit topology).
+        color = MuviColors.Surface.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(24.dp),
         shadowElevation = 10.dp,
         modifier = modifier.fillMaxWidth()
     ) {
@@ -1209,7 +1255,7 @@ private fun FilterRow(
     LazyRow(
         state = rowState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = MuviSpacing.md),
+        contentPadding = PaddingValues(start = MuviSpacing.md, end = 32.dp),
         horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
     ) {
         items(VideoFilter.entries, key = { it.name }) { f ->
@@ -1233,21 +1279,21 @@ private fun CinemaShelves(
     recentlyAdded: List<VideoItem>,
     selectedIds: Set<String>,
     selectionMode: Boolean,
-    onPlay: (String) -> Unit,
+    onVideoClick: (VideoItem) -> Unit,
     onLongClick: (VideoItem) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
-        if (continueWatching.size > 1) {
+        if (continueWatching.isNotEmpty()) {
             ShelfTitle("Continue Watching")
-            ShelfRow(continueWatching.drop(1), "cw", selectedIds, selectionMode, onPlay, onLongClick)
+            ShelfRow(continueWatching, "cw", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
-        if (trendingNow.size > 1) {
+        if (trendingNow.isNotEmpty()) {
             ShelfTitle("Trending Now")
-            ShelfRow(trendingNow, "trend", selectedIds, selectionMode, onPlay, onLongClick)
+            ShelfRow(trendingNow, "trend", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
-        if (recentlyAdded.size > 1) {
+        if (recentlyAdded.isNotEmpty()) {
             ShelfTitle("Recently added")
-            ShelfRow(recentlyAdded, "shelf", selectedIds, selectionMode, onPlay, onLongClick)
+            ShelfRow(recentlyAdded, "shelf", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
         MuviSurfaceCard(modifier = Modifier.fillMaxWidth(), corner = 18.dp, padding = 16.dp) {
             Text(
@@ -1281,16 +1327,19 @@ private fun ShelfRow(
     keyPrefix: String,
     selectedIds: Set<String>,
     selectionMode: Boolean,
-    onPlay: (String) -> Unit,
+    onVideoClick: (VideoItem) -> Unit,
     onLongClick: (VideoItem) -> Unit,
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
+    LazyRow(
+        contentPadding = PaddingValues(end = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
+    ) {
         items(videos, key = { "$keyPrefix-${it.id}" }) { video ->
             VideoShelfCard(
                 video = video,
                 selected = video.id in selectedIds,
                 selectionMode = selectionMode,
-                onClick = { onPlay(video.id) },
+                onClick = { onVideoClick(video) },
                 onLongClick = { onLongClick(video) }
             )
         }
@@ -1298,7 +1347,7 @@ private fun ShelfRow(
 }
 
 @Composable
-private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
+private fun HeroCard(video: VideoItem, selected: Boolean, selectionMode: Boolean, onPlay: () -> Unit, onLongClick: () -> Unit) {
     val resumed = isInProgress(video)
     val progress = resumeFraction(video)
     // Full-bleed edge-to-edge (Prototype A): expand past the list's
@@ -1316,7 +1365,7 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
             }
             .fillMaxWidth()
             .aspectRatio(16f / 11f)
-            .clickable(onClick = onPlay)
+            .combinedClickable(onClick = onPlay, onLongClick = onLongClick)
     ) {
         MuviMediaThumbnail(
             uri = video.uri,
@@ -1335,6 +1384,12 @@ private fun HeroCard(video: VideoItem, onPlay: () -> Unit) {
                     )
                 )
         )
+        if (selectionMode) {
+            SelectionBadge(
+                selected = selected,
+                modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
+            )
+        }
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -1451,7 +1506,10 @@ private fun VideoShelfCard(
             overflow = TextOverflow.Ellipsis
         )
         Text(
-            text = formatDuration(video.durationMs).takeIf { video.durationMs > 0L } ?: "Video",
+            // Duration lives on the thumbnail badge only; details here.
+            text = parseCleanTitle(video.title).detailsLine(
+                video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) }
+            ).ifBlank { "Video" },
             style = MaterialTheme.typography.labelSmall,
             color = MuviColors.TextMuted,
             maxLines = 1
@@ -1535,7 +1593,7 @@ private fun FolderList(
                 }
             }
         }
-        item { Spacer(Modifier.height(72.dp)) }
+        item { Spacer(Modifier.height(112.dp)) }
     }
 }
 
@@ -1969,7 +2027,7 @@ private fun ViewModeToggle(
                         .clip(RoundedCornerShape(10.dp))
                         .background(
                             when {
-                                selected && dark -> MuviColors.Accent
+                                selected && dark -> MuviColors.Accent.copy(alpha = 0.88f)
                                 selected -> Color.White
                                 else -> Color.Transparent
                             }

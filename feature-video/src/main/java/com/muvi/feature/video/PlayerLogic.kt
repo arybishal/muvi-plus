@@ -203,3 +203,24 @@ internal val SpeedCyclePresets = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
 /** Next speed in the front-button cycle; off-cycle speeds jump to the next higher preset. */
 internal fun nextSpeed(current: Float): Float =
     SpeedCyclePresets.firstOrNull { it > current + 0.001f } ?: SpeedCyclePresets.first()
+
+/** Toggle one id in a selection set; count always equals visible checks. */
+internal fun toggleSelectionSet(selected: Set<String>, id: String): Set<String> =
+    if (id in selected) selected - id else selected + id
+
+/**
+ * Dedupe cinema shelves: hero never repeats in Continue, and no video
+ * appears in two shelves (Continue > Trending > Recently added).
+ */
+internal fun dedupeShelves(
+    heroId: String?,
+    continueWatching: List<VideoItem>,
+    trendingNow: List<VideoItem>,
+    recentlyAdded: List<VideoItem>,
+): Triple<List<VideoItem>, List<VideoItem>, List<VideoItem>> {
+    val seen = mutableSetOf<String>()
+    heroId?.let { seen += it }
+    fun take(list: List<VideoItem>): List<VideoItem> =
+        list.filter { seen.add(it.id) }
+    return Triple(take(continueWatching), take(trendingNow), take(recentlyAdded))
+}

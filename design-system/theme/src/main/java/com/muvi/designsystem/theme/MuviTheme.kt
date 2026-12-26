@@ -50,7 +50,7 @@ private val DarkScheme = darkColorScheme(
     surfaceContainerLowest = Color(0xFF000000),
     surfaceContainerLow = Color(0xFF0D0D0F),
     surfaceContainer = Color(0xFF141416),
-    surfaceContainerHigh = Color(0xFF1E1E21),
+    surfaceContainerHigh = Color(0xFF1E1E21).copy(alpha = 0.95f), // DialogAlpha
     surfaceContainerHighest = Color(0xFF2A2A2E),
     outline = Color(0xFF8A8680),
     outlineVariant = Color(0xFF2E2E33),
@@ -67,7 +67,7 @@ private val AmoledScheme = DarkScheme.copy(
     surfaceContainerLowest = Color.Black,
     surfaceContainerLow = Color(0xFF070707),
     surfaceContainer = Color(0xFF0A0A0A),
-    surfaceContainerHigh = Color(0xFF121212),
+    surfaceContainerHigh = Color(0xFF121212).copy(alpha = 0.95f),
     surfaceContainerHighest = Color(0xFF1A1A1A),
 )
 
@@ -95,7 +95,7 @@ private val LightScheme = lightColorScheme(
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color(0xFFF3F1FA),
     surfaceContainer = Color(0xFFEFEBF7),
-    surfaceContainerHigh = Color(0xFFE8E4F4),
+    surfaceContainerHigh = Color(0xFFE8E4F4).copy(alpha = 0.95f), // DialogAlpha
     surfaceContainerHighest = Color(0xFFDFD8F0),
     outline = Color(0xFF8B84A8),
     outlineVariant = Color(0xFFD9D2EC),

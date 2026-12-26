@@ -190,4 +190,28 @@ class PlayerLogicTest {
         assertEquals(1f, nextSpeed(0.9f)) // off-cycle -> next higher
         assertEquals(0.5f, nextSpeed(4f)) // sheet-only speed wraps to start
     }
+
+    @Test
+    fun `selection toggle count matches checked ids`() {
+        var s = emptySet<String>()
+        s = toggleSelectionSet(s, "a"); assertEquals(setOf("a"), s)
+        s = toggleSelectionSet(s, "b"); assertEquals(2, s.size)
+        s = toggleSelectionSet(s, "a"); assertEquals(setOf("b"), s)
+    }
+
+    @Test
+    fun `shelves dedupe hero and each other`() {
+        fun v(id: String) = com.muvi.core.model.VideoItem(
+            id = id, title = id, uri = "file:///$id", durationMs = 1L, dateAdded = 1L,
+        )
+        val (cw, trend, recent) = dedupeShelves(
+            heroId = "hero",
+            continueWatching = listOf(v("hero"), v("c1")),
+            trendingNow = listOf(v("hero"), v("c1"), v("t1")),
+            recentlyAdded = listOf(v("t1"), v("r1")),
+        )
+        assertEquals(listOf("c1"), cw.map { it.id })
+        assertEquals(listOf("t1"), trend.map { it.id })
+        assertEquals(listOf("r1"), recent.map { it.id })
+    }
 }

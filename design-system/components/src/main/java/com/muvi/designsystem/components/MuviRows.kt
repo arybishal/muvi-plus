@@ -74,7 +74,8 @@ fun MuviFilterChip(
     modifier: Modifier = Modifier
 ) {
     // Glass chip: translucent control layer, accent only when selected.
-    val bg = if (selected) MuviColors.Accent else MuviColors.SurfaceElevated.copy(alpha = 0.72f)
+    // LiquidGlassKit: ChipAlpha tint, selected accent at 0.88.
+    val bg = if (selected) MuviColors.Accent.copy(alpha = 0.88f) else MuviColors.SurfaceElevated.copy(alpha = 0.58f)
     val border = if (selected) MuviColors.Accent else MuviColors.BorderSubtle
     val textColor = if (selected) {
         MaterialTheme.colorScheme.onPrimary

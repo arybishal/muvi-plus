@@ -56,6 +56,10 @@ import androidx.navigation.navArgument
 import com.muvi.core.data.MediaRepository
 import com.muvi.core.datastore.MuviPreferences
 import com.muvi.designsystem.theme.LocalReducedEffects
+import com.muvi.designsystem.backdrop.MuviBackdrop
+import com.muvi.designsystem.backdrop.muviGlassSurface
+import com.muvi.designsystem.backdrop.muviRecordBackdrop
+import com.muvi.designsystem.backdrop.rememberMuviBackdrop
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.feature.downloader.engine.MediaEngine
 import java.io.File
@@ -90,6 +94,10 @@ fun MuviRoot(
     val subtitleSize by preferences.subtitleSizeFlow.collectAsStateWithLifecycle(initialValue = "medium")
 
     var showEngineSettings by remember { mutableStateOf(false) }
+    // LiquidGlassKit topology: NavHost content is the ONLY recorded
+    // layer; the dock is a sibling above it. Player route is never
+    // recorded (no real refraction over playing video, tint only).
+    val backdrop = rememberMuviBackdrop()
 
     fun navigateTab(dest: MuviDestination) {
         navController.navigate(dest.route) {
@@ -126,6 +134,7 @@ fun MuviRoot(
                 navController = navController,
                 startDestination = MuviDestination.Downloads.route,
                 modifier = if (showBottomBar) Modifier.padding(inner).statusBarsPadding()
+                               .muviRecordBackdrop(backdrop)
                            else Modifier.padding(inner),
                 enterTransition = { fadeIn(animationSpec = tween(animMs)) },
                 exitTransition = { fadeOut(animationSpec = tween(animMs)) },
@@ -208,6 +217,7 @@ fun MuviRoot(
         if (showBottomBar) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
                 MuviDock(
+                    backdrop = backdrop,
                     currentRoute = currentRoute,
                     onSelect = { dest -> navigateTab(dest) }
                 )
@@ -225,7 +235,7 @@ fun MuviRoot(
 
 /** Floating pill dock from the approved prototype: selected tab is an orange pill with label. */
 @Composable
-private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) {
+private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (MuviDestination) -> Unit) {
     val reduced = LocalReducedEffects.current
     Box(
         modifier = Modifier
@@ -236,13 +246,12 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
         // Liquid Glass capsule: translucent, specular border, soft shadow.
         Surface(
             shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (reduced) 1f else 0.66f),
-            border = BorderStroke(
-                1.dp,
-                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
-            ),
-            shadowElevation = if (reduced) 0.dp else 16.dp,
-            modifier = Modifier.fillMaxWidth()
+            color = Color.Transparent,
+            modifier = Modifier.fillMaxWidth().muviGlassSurface(
+                shape = RoundedCornerShape(32.dp),
+                backdrop = backdrop,
+                tint = MaterialTheme.colorScheme.surfaceContainerHigh,
+            )
         ) {
             Row(
                 modifier = Modifier
@@ -271,7 +280,7 @@ private fun MuviDock(currentRoute: String, onSelect: (MuviDestination) -> Unit) 
                             .height(42.dp)
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.94f)
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
                                 else Color.Transparent
                             )
                             .clickable { onSelect(dest) }
