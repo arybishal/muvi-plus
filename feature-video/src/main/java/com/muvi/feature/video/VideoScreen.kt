@@ -518,7 +518,7 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     // Hero+shelves stay during selection: removing them shifted the whole
     // list, hid the selected shelf item and lost the scroll spot.
     val isBrowsingAll = filter == VideoFilter.ALL && query.isBlank()
-    val listBottomSpace = if (selectionMode) 196.dp else 112.dp
+    val listBottomSpace = if (selectionMode) 210.dp else 132.dp
     // One shared LazyColumn state carried the scroll offset across tabs
     // (Continue -> Folders -> back landed mid-list). A fresh state per
     // tab/folder starts each at the top; the folder list keeps its own
@@ -695,20 +695,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    if (isBrowsingAll && hero != null) {
-                        item(key = "continue-hero", contentType = "hero",
-                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            HeroCard(video = hero, selected = hero.id in selectedIds,
-                                selectionMode = selectionMode,
-                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
-                        }
-                        item(key = "cinema-shelves", contentType = "shelves",
-                            span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                            CinemaShelves(shelves.first, shelves.second, shelves.third,
-                                selectedIds, selectionMode,
-                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
+                    // Grid shows immediately below segmented; hero/shelves
+                    // live in List (cinema) only, never bury the grid.
+                    if (isBrowsingAll) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            Text("All videos · ${filtered.size}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MuviColors.TextPrimary)
                         }
                     }
                     items(filtered, key = { it.id }, contentType = { "video" }) { video ->
@@ -735,20 +728,12 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    if (isBrowsingAll && hero != null) {
-                        item(key = "continue-hero", contentType = "hero") {
-                            HeroCard(video = hero, selected = hero.id in selectedIds,
-                                selectionMode = selectionMode,
-                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
-                            Spacer(Modifier.height(MuviSpacing.sm))
-                        }
-                        item(key = "cinema-shelves", contentType = "shelves") {
-                            CinemaShelves(shelves.first, shelves.second, shelves.third,
-                                selectedIds, selectionMode,
-                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
-                            Spacer(Modifier.height(MuviSpacing.sm))
+                    if (isBrowsingAll) {
+                        item {
+                            Text("All videos · ${filtered.size}",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MuviColors.TextPrimary,
+                                modifier = Modifier.padding(bottom = MuviSpacing.sm))
                         }
                     }
                     itemsIndexed(filtered, key = { _, it -> it.id }, contentType = { _, _ -> "video" }) { index, video ->
@@ -1081,34 +1066,29 @@ private fun VideoHeader(
                 softWrap = false,
             )
             Text(
-                text = if (hasPermission) "$count videos • ${sort.label}" else "Permission needed",
+                text = if (hasPermission) "$count videos" else "Permission needed",
                 style = MaterialTheme.typography.bodySmall,
                 color = MuviColors.TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }
-        IconButton(onClick = onRefresh, enabled = !refreshing) {
-            if (refreshing) {
-                androidx.compose.material3.CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MuviColors.TextSecondary
-                )
-            } else {
-                Icon(Icons.Filled.Refresh, contentDescription = "Refresh library and folders", tint = MuviColors.TextSecondary)
-            }
-        }
+        // All front icons same compact glass circle, refresh included.
+        GlassIconButton(Icons.Filled.Refresh, "Refresh library and folders",
+            onClick = { if (!refreshing) onRefresh() }, size = 42.dp)
+        Spacer(Modifier.width(6.dp))
         if (showSelect) {
-            GlassIconButton(Icons.Outlined.Checklist, "Select videos", onSelect)
+            GlassIconButton(Icons.Outlined.Checklist, "Select videos", onSelect, size = 42.dp)
+            Spacer(Modifier.width(6.dp))
         }
         GlassIconButton(
             Icons.AutoMirrored.Outlined.Sort,
-            "Sort videos: ${sort.label}", onOpenSort,
+            "Sort videos: ${sort.label}", onOpenSort, size = 42.dp,
         )
+        Spacer(Modifier.width(6.dp))
         GlassIconButton(
             if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-            "Search videos", onToggleSearch,
+            "Search videos", onToggleSearch, size = 42.dp,
         )
     }
 }
@@ -1266,7 +1246,7 @@ private fun FilterRow(
     LazyRow(
         state = rowState,
         modifier = Modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(start = MuviSpacing.md, end = 32.dp),
+        contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md),
         horizontalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
     ) {
         items(VideoFilter.entries, key = { it.name }) { f ->

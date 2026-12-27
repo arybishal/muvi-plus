@@ -100,8 +100,8 @@ fun MuviGlassSegmented(
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (dark) Color(0xFF121212).copy(alpha = 0.92f)
-                else Color(0xFFFAFAFA).copy(alpha = 0.92f)
+                if (dark) Color(0xFF121212).copy(alpha = 0.55f)
+                else Color(0xFF55478C).copy(alpha = 0.07f)
             )
             .border(
                 1.dp,
@@ -162,19 +162,18 @@ fun MuviGlassSegmented(
                 .fillMaxHeight()
                 .clip(RoundedCornerShape(10.dp))
                 .then(
-                    if (dark) Modifier.background(MuviColors.Accent.copy(alpha = 0.92f))
-                    else Modifier.background(
+                    Modifier.background(
                         Brush.verticalGradient(
                             listOf(
-                                Color.White.copy(alpha = 0.98f),
-                                Color.White.copy(alpha = 0.86f),
+                                MuviColors.Accent.copy(alpha = if (dark) 0.42f else 0.30f),
+                                MuviColors.Accent.copy(alpha = if (dark) 0.30f else 0.20f),
                             )
                         )
                     )
                 )
                 .border(
                     1.dp,
-                    Color.White.copy(alpha = if (dark) 0.35f else 0.9f),
+                    MuviColors.Accent.copy(alpha = 0.65f),
                     RoundedCornerShape(10.dp),
                 )
         )
@@ -183,8 +182,8 @@ fun MuviGlassSegmented(
                 val selected = index == if (dragIndex >= 0) dragIndex else selectedIndex
                 val textColor by animateColorAsState(
                     targetValue = when {
-                        selected && dark -> Color(0xFF1A0E00)
-                        selected -> Color(0xFF55478C)
+                        selected && dark -> Color.White
+                        selected -> Color(0xFF453A75)
                         else -> MuviColors.TextSecondary
                     },
                     animationSpec = tween(if (reduced) 0 else 180),
@@ -264,7 +263,7 @@ fun MuviGlassChip(
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = label,
+            text = if (selected) "✓ $label" else label,
             style = MaterialTheme.typography.labelLarge.copy(
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             ),

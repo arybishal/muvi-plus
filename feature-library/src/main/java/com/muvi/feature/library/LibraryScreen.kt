@@ -35,6 +35,10 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.VideoLibrary
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -131,10 +135,15 @@ fun LibraryScreen(
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var selected by remember { mutableStateOf<LibraryItem?>(null) }
+    var openFolder by rememberSaveable { mutableStateOf<String?>(null) }
 
     // One back press = one step: close detail/search before leaving the tab.
-    BackHandler(enabled = selected != null || showSearch) {
-        if (selected != null) selected = null else { showSearch = false; query = "" }
+    BackHandler(enabled = selected != null || showSearch || openFolder != null) {
+        when {
+            selected != null -> selected = null
+            openFolder != null -> openFolder = null
+            else -> { showSearch = false; query = "" }
+        }
     }
 
     val videoPerm = repository.requiredVideoPermission()
@@ -171,8 +180,10 @@ fun LibraryScreen(
         }
     }
 
-    val grouped by rememberDerivedBackground(emptyList<Pair<String, List<LibraryItem>>>(), shown) {
-        shown.groupBy { dateLabel(it.dateAdded) }.toList()
+    val folderGroups = remember(shown) {
+        shown.groupBy { it.folder.ifBlank { "Device videos" } }
+            .map { (name, list) -> name to list.sortedByDescending { it.dateAdded } }
+            .sortedByDescending { (_, list) -> list.maxOfOrNull { it.dateAdded } ?: 0L }
     }
 
     val storage by rememberDerivedBackground(StorageEstimate(), items) {
@@ -258,12 +269,12 @@ fun LibraryScreen(
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = 10.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = MuviSpacing.md, end = MuviSpacing.md, top = 10.dp, bottom = 132.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 LibraryHeader(
-                    count = items.size,
+                    count = folderGroups.size,
                     sortLabel = sort.label,
                     searchOpen = showSearch,
                     onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
@@ -320,12 +331,39 @@ fun LibraryScreen(
                         )
                     }
                 }
+            } else if (openFolder == null && query.isBlank()) {
+                // Actual folders first: icon, name, count, size, latest thumb.
+                items(folderGroups, key = { "f-${it.first}" }) { (name, list) ->
+                    FolderCard(name = name, items = list, onClick = { openFolder = name })
+                }
             } else {
-                grouped.forEach { (label, list) ->
-                    item(key = "d-$label") { LibraryDateHeader(label) }
-                    items(list, key = { it.id }) { item ->
-                        LibraryCard(item = item, onClick = { selected = item }, onPlay = { play(item) })
+                val list = if (openFolder != null) {
+                    folderGroups.firstOrNull { it.first == openFolder }?.second ?: shown
+                } else shown
+                if (openFolder != null) {
+                    item {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            LibraryCircleAction(Icons.AutoMirrored.Outlined.ArrowBack, "Back to folders") { openFolder = null }
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text(openFolder.orEmpty(), style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = MuviColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${list.size} videos · ${formatSize(list.sumOf { it.sizeBytes })}", style = MaterialTheme.typography.labelSmall, color = MuviColors.TextSecondary)
+                            }
+                        }
                     }
+                }
+                items(list, key = { it.id }) { item ->
+                    LibraryCard(item = item, onClick = { play(item) }, onPlay = { play(item) },
+                        onInfo = { selected = item },
+                        onShare = {
+                            runCatching {
+                                context.startActivity(Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType("video/*")
+                                        .putExtra(Intent.EXTRA_STREAM, Uri.parse(item.uri))
+                                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Share video"))
+                            }
+                        },
+                        onDelete = { selected = item })
                 }
             }
         }
@@ -361,7 +399,7 @@ private fun LibraryHeader(
                 maxLines = 1,
             )
             Text(
-                "$count items · $sortLabel",
+                "$count folders · $sortLabel",
                 style = MaterialTheme.typography.labelSmall,
                 color = MuviColors.TextSecondary,
                 maxLines = 1,
@@ -421,16 +459,11 @@ private fun StorageCard(storage: StorageEstimate) {
                 color = MuviColors.TextSecondary,
             )
         }
-        Spacer(Modifier.height(9.dp))
-        // Single accent colour — no purple-orange gradient.
-        LinearProgressIndicator(
-            progress = {
-                (storage.usedBytes.toFloat() / storage.totalBytes.toFloat()).coerceIn(0.02f, 1f)
-            },
-            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-            color = MuviColors.Accent,
-            trackColor = MuviColors.SurfaceElevated,
-        )
+        Spacer(Modifier.height(8.dp))
+        Box(Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(3.dp)).background(MuviColors.SurfaceElevated)) {
+            Box(Modifier.fillMaxWidth((storage.usedBytes.toFloat() / storage.totalBytes.toFloat()).coerceIn(0.01f, 1f))
+                .height(5.dp).clip(RoundedCornerShape(3.dp)).background(MuviColors.Accent))
+        }
     }
 }
 
@@ -445,7 +478,44 @@ private fun LibraryDateHeader(text: String) {
 }
 
 @Composable
-private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Unit) {
+private fun FolderCard(name: String, items: List<LibraryItem>, onClick: () -> Unit) {
+    val latest = items.firstOrNull()
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(shape)
+            .background(MuviColors.Surface.copy(alpha = 0.72f))
+            .border(1.dp, MuviColors.BorderSubtle, shape)
+            .clickable(onClick = onClick).padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box {
+            if (latest != null) {
+                MuviMediaThumbnail(uri = latest.uri, isVideo = latest.kind == MediaKind.VIDEO,
+                    fallbackIcon = Icons.Outlined.Folder, fallbackBrush = MuviColors.VideoGradient,
+                    modifier = Modifier.size(54.dp), cornerRadius = MuviRadius.sm)
+            }
+            Box(Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape)
+                .background(MuviColors.Accent), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.Folder, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(13.dp))
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = MuviColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
+            Text("${items.size} videos · ${formatSize(items.sumOf { it.sizeBytes })}",
+                style = MaterialTheme.typography.labelSmall, color = MuviColors.TextSecondary, maxLines = 1)
+        }
+        Icon(Icons.Outlined.ChevronRight, contentDescription = "Open folder",
+            tint = MuviColors.TextSecondary, modifier = Modifier.size(20.dp))
+    }
+}
+
+@Composable
+private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Unit,
+    onInfo: () -> Unit = onClick, onShare: () -> Unit = {}, onDelete: () -> Unit = {}) {
     val icon = when (item.kind) {
         MediaKind.VIDEO -> Icons.Outlined.VideoLibrary
         MediaKind.MUSIC, MediaKind.AUDIO -> Icons.Outlined.AudioFile
@@ -462,7 +532,7 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Un
             .background(MuviColors.Surface)
             .border(1.dp, MuviColors.BorderSubtle, shape)
             .clickable(onClick = onClick)
-            .padding(10.dp),
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         MuviMediaThumbnail(
@@ -470,7 +540,7 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Un
             isVideo = isVideo,
             fallbackIcon = icon,
             fallbackBrush = if (isAudio) MuviColors.AudioGradient else MuviColors.VideoGradient,
-            modifier = Modifier.size(62.dp),
+            modifier = Modifier.size(52.dp),
             cornerRadius = MuviRadius.sm
         )
         Spacer(Modifier.width(12.dp))
@@ -496,7 +566,13 @@ private fun LibraryCard(item: LibraryItem, onClick: () -> Unit, onPlay: () -> Un
                 overflow = TextOverflow.Ellipsis
             )
         }
-        Spacer(Modifier.width(8.dp))
+        // Front actions, no hidden menu.
+        LibraryCircleAction(Icons.Outlined.Info, "Details", onInfo)
+        Spacer(Modifier.width(5.dp))
+        LibraryCircleAction(Icons.Outlined.Share, "Share", onShare)
+        Spacer(Modifier.width(5.dp))
+        LibraryCircleAction(Icons.Outlined.DeleteOutline, "Remove", onDelete)
+        Spacer(Modifier.width(5.dp))
         MuviCirclePlayButton(onClick = onPlay)
     }
 }

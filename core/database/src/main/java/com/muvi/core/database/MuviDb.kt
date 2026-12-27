@@ -319,8 +319,8 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 10) 
         }
     }
     suspend fun library(): List<LibraryItem> = withContext(Dispatchers.IO) {
-        readableDatabase.rawQuery("SELECT id,title,uri,type,source,size,date_added FROM media_items ORDER BY date_added DESC", null).use { c ->
-            buildList { while (c.moveToNext()) add(LibraryItem(c.getString(0), c.getString(1), c.getString(2), MediaKind.valueOf(c.getString(3)), SourceType.valueOf(c.getString(4)), c.getLong(5), c.getLong(6))) }
+        readableDatabase.rawQuery("SELECT id,title,uri,type,source,size,date_added,folder FROM media_items ORDER BY date_added DESC", null).use { c ->
+            buildList { while (c.moveToNext()) add(LibraryItem(c.getString(0), c.getString(1), c.getString(2), MediaKind.valueOf(c.getString(3)), SourceType.valueOf(c.getString(4)), c.getLong(5), c.getLong(6), c.getString(7).orEmpty())) }
         }
     }
     suspend fun downloads(): List<DownloadJob> = withContext(Dispatchers.IO) {

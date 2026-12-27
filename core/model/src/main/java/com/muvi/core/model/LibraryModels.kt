@@ -45,6 +45,7 @@ data class LibraryItem(
     val source: SourceType,
     val sizeBytes: Long = 0L,
     val dateAdded: Long = 0L,
+    val folder: String = "",
 )
 
 data class DownloadJob(

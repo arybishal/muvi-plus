@@ -373,9 +373,10 @@ fun GlassIconButton(
     modifier: Modifier = Modifier,
     tint: Color? = null,
     backdrop: GlassBackdrop? = null,
+    size: Dp = 48.dp,
 ) {
     Box(
-        modifier.size(48.dp)
+        modifier.size(size)
             .glassSurface(
                 backdrop, CircleShape,
                 blurRadius = GlassTokens.ButtonBlurRadius,

@@ -325,10 +325,10 @@ fun DownloadsScreen(
                     },
                     shape = RoundedCornerShape(16.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.66f),
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f),
+                        focusedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                        unfocusedContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
                         focusedBorderColor = MaterialTheme.colorScheme.primary,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
+                        unfocusedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
                         focusedTextColor = MaterialTheme.colorScheme.onSurface,
                         unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
                     ),
@@ -339,6 +339,7 @@ fun DownloadsScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     listOf(
+                        DownloadPreset.BEST to "Best",
                         DownloadPreset.P1080 to "1080p",
                         DownloadPreset.P720 to "720p",
                         DownloadPreset.P480 to "480p",
@@ -346,7 +347,7 @@ fun DownloadsScreen(
                     ).forEach { (preset, label) ->
                         MuviGlassChip(
                             label = label,
-                            selected = settings.defaultPreset == preset,
+                            selected = settings.defaultPreset == preset || (preset == DownloadPreset.BEST && settings.defaultPreset !in listOf(DownloadPreset.P1080, DownloadPreset.P720, DownloadPreset.P480, DownloadPreset.MP3)),
                             onClick = { engine.updateSettings { it.copy(defaultPreset = preset) } },
                         )
                     }
@@ -354,7 +355,11 @@ fun DownloadsScreen(
                 Button(
                     onClick = ::submit,
                     enabled = draft.isNotBlank() && !reading,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                        disabledContentColor = MaterialTheme.colorScheme.primary,
+                    ),
                 ) {
                     if (reading) {
                         CircularProgressIndicator(
@@ -431,7 +436,7 @@ fun DownloadsScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 96.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 132.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         when (filter) {
@@ -522,44 +527,11 @@ fun DownloadsScreen(
 
 @Composable
 private fun FilterPills(selected: DownloadFilter, onSelect: (DownloadFilter) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(50))
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f))
-            .border(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.18f), RoundedCornerShape(50))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        DownloadFilter.entries.forEach { option ->
-            val isActive = selected == option
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(50))
-                    .background(
-                        if (isActive) MaterialTheme.colorScheme.primary
-                        else androidx.compose.ui.graphics.Color.Transparent,
-                    )
-                    .clickable { onSelect(option) }
-                    .padding(vertical = 9.dp, horizontal = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    option.label,
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                    ),
-                    color = if (isActive) {
-                        MaterialTheme.colorScheme.onPrimary
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 1,
-                )
-            }
-        }
-    }
+    com.muvi.designsystem.components.MuviGlassSegmented(
+        options = DownloadFilter.entries.map { it.label },
+        selectedIndex = DownloadFilter.entries.indexOf(selected),
+        onSelect = { onSelect(DownloadFilter.entries[it]) },
+    )
 }
 
 @Composable

@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.offset
@@ -84,6 +85,8 @@ import com.muvi.feature.downloader.ui.DownloadsScreen
 import com.muvi.feature.downloader.ui.EngineSettingsSheet
 import com.muvi.feature.library.LibraryScreen
 import com.muvi.feature.settings.SettingsScreen
+import com.muvi.feature.settings.MuviUpdateHost
+import com.muvi.feature.settings.UpdateController
 import com.muvi.feature.video.VideoPlayerScreen
 import com.muvi.feature.video.VideoScreen
 import kotlinx.coroutines.launch
@@ -111,6 +114,12 @@ fun MuviRoot(
     val subtitleSize by preferences.subtitleSizeFlow.collectAsStateWithLifecycle(initialValue = "medium")
 
     var showEngineSettings by remember { mutableStateOf(false) }
+    val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    // One shared controller: silent background check + popup on open,
+    // same state in Settings (no second copy).
+    val updateController = remember {
+        UpdateController(appContext, preferences, com.muvi.player.BuildConfig.VERSION_NAME)
+    }
     // LiquidGlassKit topology: NavHost content is the ONLY recorded
     // layer; the dock is a sibling above it. Player route is never
     // recorded (no real refraction over playing video, tint only).
@@ -207,6 +216,7 @@ fun MuviRoot(
                         currentVersion = com.muvi.player.BuildConfig.VERSION_NAME,
                         updateRepo = "arybishal/muvi-plus",
                         preferences = preferences,
+                        updateController = updateController,
                         onOpenDownloadSettings = { showEngineSettings = true },
                         onRescanLibrary = {
                             scope.launch { repository.scanVideos(force = true) }
@@ -243,6 +253,10 @@ fun MuviRoot(
                 )
             }
         }
+
+        // Background update check on open + popup card (scrollable notes,
+        // Update / Later / Skip, in-app download % + install).
+        if (showBottomBar) MuviUpdateHost(updateController)
 
         if (showEngineSettings) {
             EngineSettingsSheet(
@@ -281,7 +295,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .glassSurface(backdrop, RoundedCornerShape(999.dp))
+                .glassSurface(backdrop, RoundedCornerShape(999.dp), surfaceAlpha = 0.45f, lensHeight = 28.dp, lensAmount = 42.dp)
                 .clip(RoundedCornerShape(999.dp))
                 .pointerInput(entries.size) {
                     detectHorizontalDragGestures(
@@ -314,7 +328,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                 entries.forEachIndexed { index, dest ->
                     val selected = index == previewIndex
                     val weight by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (selected) 1.85f else 1f,
+                        targetValue = if (selected) 1.55f else 1f,
                         animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
                         label = "dockWeight",
                     )
@@ -324,12 +338,22 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                             .heightIn(min = 46.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(
-                                if (selected) androidx.compose.ui.graphics.Brush.horizontalGradient(
-                                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.82f))
-                                ) else androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                if (selected) androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    )
+                                ) else androidx.compose.ui.graphics.Brush.verticalGradient(
                                     listOf(Color.Transparent, Color.Transparent)
                                 ),
                                 RoundedCornerShape(999.dp),
+                            )
+                            .then(
+                                if (selected) Modifier.border(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                    RoundedCornerShape(999.dp),
+                                ) else Modifier
                             )
                             .clickable { onSelect(dest) }
                             .semantics { role = Role.Tab; contentDescription = dest.label },
@@ -339,8 +363,8 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                         Icon(
                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                             contentDescription = null,
-                            tint = if (selected) MaterialTheme.colorScheme.onPrimary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            tint = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                             modifier = Modifier.size(21.dp),
                         )
                         if (selected) {
@@ -348,7 +372,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                             Text(
                                 text = dest.label, fontSize = 13.5.sp,
                                 fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1, softWrap = false,
                             )
                         }

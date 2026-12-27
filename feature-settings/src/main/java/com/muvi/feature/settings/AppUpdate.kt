@@ -291,6 +291,10 @@ fun MuviUpdateHost(checker: UpdateController) {
     val scope = rememberCoroutineScope()
     LaunchedEffect(checker) { checker.checkOnLaunch() }
 
+    // Later hides for this session only; Skip persists per version.
+    var laterVersion by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
     val release = when (val s = state) {
         is UpdateState.Available -> if (s.dismissed) null else s.release
         is UpdateState.Downloading -> s.release
@@ -298,12 +302,14 @@ fun MuviUpdateHost(checker: UpdateController) {
         is UpdateState.Failed -> s.release
         else -> null
     } ?: return
+    if (state is UpdateState.Available && laterVersion == release.version) return
 
     UpdateAvailableDialog(
         state = state,
         currentVersion = checker.currentVersion,
         onDownloadAndInstall = { scope.launch { checker.downloadAndInstall(release) } },
-        onDismiss = { scope.launch { checker.dismiss(release) } },
+        onDismiss = { laterVersion = release.version },
+        onSkip = { scope.launch { checker.dismiss(release) } },
     )
 }
 
@@ -314,6 +320,7 @@ fun UpdateAvailableDialog(
     currentVersion: String,
     onDownloadAndInstall: () -> Unit,
     onDismiss: () -> Unit,
+    onSkip: () -> Unit = onDismiss,
 ) {
     val release = when (state) {
         is UpdateState.Available -> state.release
@@ -337,7 +344,7 @@ fun UpdateAvailableDialog(
                 if (release.notes.isNotBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        release.notes.take(1200),
+                        release.notes,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -399,7 +406,10 @@ fun UpdateAvailableDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !busy) { Text("Later") }
+            androidx.compose.foundation.layout.Row {
+                TextButton(onClick = onSkip, enabled = !busy) { Text("Skip") }
+                TextButton(onClick = onDismiss, enabled = !busy) { Text("Later") }
+            }
         },
     )
 }
