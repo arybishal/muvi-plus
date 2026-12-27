@@ -100,7 +100,7 @@ fun MuviRoot(
 ) {
     val navController = rememberNavController()
     val backStack by navController.currentBackStackEntryAsState()
-    val currentRoute = backStack?.destination?.route ?: MuviDestination.Downloads.route
+    val currentRoute = backStack?.destination?.route ?: MuviDestination.Home.route
     val showBottomBar = !currentRoute.startsWith("player/")
     val scope = rememberCoroutineScope()
 
@@ -152,7 +152,7 @@ fun MuviRoot(
             val animMs = if (reduced) 0 else 150
             NavHost(
                 navController = navController,
-                startDestination = MuviDestination.Downloads.route,
+                startDestination = MuviDestination.Home.route,
                 modifier = if (showBottomBar) Modifier.padding(inner).statusBarsPadding()
                                .muviRecordBackdrop(backdrop)
                            else Modifier.padding(inner),
@@ -182,13 +182,13 @@ fun MuviRoot(
                         }
                     )
                 }
-                composable(MuviDestination.Videos.route) {
+                composable(MuviDestination.Home.route) {
                     VideoScreen(
                         repository = repository,
                         onPlay = { id -> navController.navigate("player/${Uri.encode(id)}") }
                     )
                 }
-                composable(MuviDestination.Library.route) {
+                composable(MuviDestination.Folders.route) {
                     LibraryScreen(
                         repository = repository,
                         onPlayVideo = { id -> navController.navigate("player/${Uri.encode(id)}") }
@@ -275,7 +275,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 34.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 18.dp)
     ) {
         Box(
             modifier = Modifier
@@ -310,55 +310,46 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                 }
                 .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
-            // Sliding indicator: surface @0.92, height 46dp (exact kit).
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val itemWidth = maxWidth / entries.size
-                Box(
-                    Modifier
-                        .offset(x = itemWidth * (indicatorFraction * entries.size - 0.5f)
-                            .coerceIn(0f, (entries.size - 1).toFloat()))
-                        .width(itemWidth)
-                        .height(46.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(
-                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                            RoundedCornerShape(999.dp),
-                        )
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    entries.forEachIndexed { index, dest ->
-                        val selected = index == previewIndex
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 46.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .clickable { onSelect(dest) }
-                                .semantics {
-                                    role = Role.Tab
-                                    contentDescription = dest.label
-                                },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (selected) dest.selectedIcon
-                                else dest.unselectedIcon,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = if (selected) 1f else 0.88f),
-                                modifier = Modifier.size(20.dp),
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                entries.forEachIndexed { index, dest ->
+                    val selected = index == previewIndex
+                    val weight by androidx.compose.animation.core.animateFloatAsState(
+                        targetValue = if (selected) 1.85f else 1f,
+                        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
+                        label = "dockWeight",
+                    )
+                    Row(
+                        modifier = Modifier
+                            .weight(weight)
+                            .heightIn(min = 46.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(
+                                if (selected) androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.82f))
+                                ) else androidx.compose.ui.graphics.Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color.Transparent)
+                                ),
+                                RoundedCornerShape(999.dp),
                             )
+                            .clickable { onSelect(dest) }
+                            .semantics { role = Role.Tab; contentDescription = dest.label },
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
+                            contentDescription = null,
+                            tint = if (selected) MaterialTheme.colorScheme.onPrimary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            modifier = Modifier.size(21.dp),
+                        )
+                        if (selected) {
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = dest.label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected)
-                                    androidx.compose.ui.text.font.FontWeight.SemiBold
-                                else androidx.compose.ui.text.font.FontWeight.Normal,
-                                color = MaterialTheme.colorScheme.onSurface
-                                    .copy(alpha = if (selected) 1f else 0.88f),
-                                maxLines = 1,
-                                softWrap = false,
+                                text = dest.label, fontSize = 13.5.sp,
+                                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1, softWrap = false,
                             )
                         }
                     }

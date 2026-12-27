@@ -355,7 +355,7 @@ private fun LibraryHeader(
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                "Library",
+                "Folders",
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                 color = MuviColors.TextPrimary,
                 maxLines = 1,

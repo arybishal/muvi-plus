@@ -103,6 +103,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.withStyle
 import androidx.core.content.FileProvider
 import com.muvi.core.common.SortPreferences
 import com.muvi.core.common.ViewPreferences
@@ -113,6 +114,7 @@ import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
 import com.muvi.designsystem.backdrop.GlassIconButton
 import com.muvi.designsystem.components.MuviGlassSegmented
+import com.muvi.designsystem.components.MuviLogo
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
 import com.muvi.designsystem.components.MuviMediaThumbnail
@@ -1061,14 +1063,25 @@ private fun VideoHeader(
             .padding(start = MuviSpacing.md, end = MuviSpacing.sm, top = MuviSpacing.md, bottom = MuviSpacing.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        MuviLogo(size = 40.dp)
+        Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "Videos",
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = MuviColors.TextPrimary
+                text = androidx.compose.ui.text.buildAnnotatedString {
+                    append("MUV")
+                    withStyle(androidx.compose.ui.text.SpanStyle(color = MuviColors.Accent)) { append("I") }
+                },
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    fontWeight = FontWeight.Black,
+                    fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
+                    letterSpacing = 1.sp,
+                ),
+                color = MuviColors.TextPrimary,
+                maxLines = 1,
+                softWrap = false,
             )
             Text(
-                text = if (hasPermission) "$count • ${sort.label}" else "Permission needed",
+                text = if (hasPermission) "$count videos • ${sort.label}" else "Permission needed",
                 style = MaterialTheme.typography.bodySmall,
                 color = MuviColors.TextSecondary,
                 maxLines = 1,
@@ -1090,12 +1103,12 @@ private fun VideoHeader(
             GlassIconButton(Icons.Outlined.Checklist, "Select videos", onSelect)
         }
         GlassIconButton(
-            if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-            "Search videos", onToggleSearch,
-        )
-        GlassIconButton(
             Icons.AutoMirrored.Outlined.Sort,
             "Sort videos: ${sort.label}", onOpenSort,
+        )
+        GlassIconButton(
+            if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+            "Search videos", onToggleSearch,
         )
     }
 }
