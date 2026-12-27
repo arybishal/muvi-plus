@@ -21,8 +21,8 @@ android {
         applicationId = "com.muvi.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "1.0.19"
+        versionCode = 27
+        versionName = "1.0.20"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

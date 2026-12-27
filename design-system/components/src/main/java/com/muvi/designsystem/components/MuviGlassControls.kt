@@ -8,6 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -26,9 +29,16 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -60,86 +70,12 @@ fun MuviGlassSwitch(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val reduced = LocalReducedEffects.current
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 22.dp else 2.dp,
-        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.62f, stiffness = 380f),
-        label = "glassSwitchThumb",
-    )
-    val trackColor by animateColorAsState(
-        targetValue = when {
-            checked -> MuviColors.Accent.copy(alpha = 0.88f)
-            dark -> Color.White.copy(alpha = 0.16f)
-            else -> Color(0xFF55478C).copy(alpha = 0.16f)
-        },
-        animationSpec = tween(if (reduced) 0 else 220),
-        label = "glassSwitchTrack",
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.94f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
-        label = "glassSwitchPress",
-    )
-    Box(
-        modifier = modifier
-            .scale(pressScale)
-            .size(width = 52.dp, height = 32.dp)
-            .clip(CircleShape)
-            .background(trackColor)
-            .border(
-                1.dp,
-                if (dark) Color.White.copy(alpha = 0.28f)
-                else Color.White.copy(alpha = 0.65f),
-                CircleShape,
-            )
-            .clickable(
-                interactionSource = interaction,
-                indication = null,
-                enabled = enabled && onCheckedChange != null,
-                role = Role.Switch,
-            ) { onCheckedChange?.invoke(!checked) }
-            .semantics { contentDescription = if (checked) "On" else "Off" },
-    ) {
-        // Specular sheen across the top of the track.
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(14.dp)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = 0.30f), Color.Transparent)
-                    )
-                )
+    // Exact LiquidGlassKit v3 GlassSwitch (FileSpace v0.3.0 verbatim).
+    Box(modifier) {
+        com.muvi.designsystem.backdrop.GlassSwitch(
+            checked = checked,
+            onCheckedChange = { if (enabled) onCheckedChange?.invoke(it) },
         )
-        // Glass thumb.
-        Box(
-            modifier = Modifier
-                .offset(x = thumbOffset, y = 2.dp)
-                .size(28.dp)
-                .shadow(3.dp, CircleShape, clip = false)
-                .clip(CircleShape)
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.98f),
-                            Color.White.copy(alpha = 0.82f),
-                        )
-                    )
-                )
-                .border(1.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-        ) {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .padding(top = 3.dp)
-                    .size(width = 14.dp, height = 7.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.95f))
-            )
-        }
     }
 }
 
@@ -156,13 +92,16 @@ fun MuviGlassSegmented(
 ) {
     val reduced = LocalReducedEffects.current
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    var dragIndex by remember { mutableStateOf(-1) }
+    var dragPx by remember { mutableFloatStateOf(0f) }
+    val haptics = LocalHapticFeedback.current
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(
-                if (dark) Color(0xFF1E1E21).copy(alpha = 0.82f)
-                else Color(0xFFE8E4F4).copy(alpha = 0.9f)
+                if (dark) Color(0xFF121212).copy(alpha = 0.92f)
+                else Color(0xFFFAFAFA).copy(alpha = 0.92f)
             )
             .border(
                 1.dp,
@@ -171,12 +110,46 @@ fun MuviGlassSegmented(
                 RoundedCornerShape(14.dp),
             )
             .padding(4.dp)
-            .height(38.dp),
+            .height(38.dp)
+            .pointerInput(options) {
+                val segPx = size.width.toFloat() / options.size.coerceAtLeast(1)
+                detectTapGestures { offset ->
+                    onSelect(((offset.x / segPx).toInt()).coerceIn(0, options.size - 1))
+                }
+            }
+            .pointerInput(options) {
+                val segPx = size.width.toFloat() / options.size.coerceAtLeast(1)
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        dragPx = (offset.x - segPx / 2f)
+                            .coerceIn(0f, size.width - segPx)
+                        dragIndex = ((offset.x / segPx).toInt()).coerceIn(0, options.size - 1)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        dragPx = (change.position.x - segPx / 2f)
+                            .coerceIn(0f, size.width - segPx)
+                        val idx = ((change.position.x / segPx).toInt())
+                            .coerceIn(0, options.size - 1)
+                        if (idx != dragIndex) {
+                            dragIndex = idx
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragIndex >= 0) onSelect(dragIndex)
+                        dragIndex = -1
+                    },
+                    onDragCancel = { dragIndex = -1 },
+                )
+            },
     ) {
         val count = options.size.coerceAtLeast(1)
         val segmentWidth = maxWidth / count
+        val density = LocalDensity.current
         val pillOffset by animateDpAsState(
-            targetValue = segmentWidth * selectedIndex.coerceIn(0, count - 1),
+            targetValue = if (dragIndex >= 0) with(density) { dragPx.toDp() }
+            else segmentWidth * selectedIndex.coerceIn(0, count - 1),
             animationSpec = if (reduced) tween(0)
             else spring(dampingRatio = 0.68f, stiffness = 360f),
             label = "glassSegmentPill",
@@ -187,10 +160,9 @@ fun MuviGlassSegmented(
                 .offset(x = pillOffset)
                 .width(segmentWidth)
                 .fillMaxHeight()
-                .shadow(2.dp, RoundedCornerShape(10.dp), clip = false)
                 .clip(RoundedCornerShape(10.dp))
                 .then(
-                    if (dark) Modifier.background(MuviColors.Accent.copy(alpha = 0.88f))
+                    if (dark) Modifier.background(MuviColors.Accent.copy(alpha = 0.92f))
                     else Modifier.background(
                         Brush.verticalGradient(
                             listOf(
@@ -208,7 +180,7 @@ fun MuviGlassSegmented(
         )
         Row(Modifier.fillMaxWidth()) {
             options.forEachIndexed { index, label ->
-                val selected = index == selectedIndex
+                val selected = index == if (dragIndex >= 0) dragIndex else selectedIndex
                 val textColor by animateColorAsState(
                     targetValue = when {
                         selected && dark -> Color(0xFF1A0E00)
@@ -223,7 +195,6 @@ fun MuviGlassSegmented(
                         .weight(1f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable { onSelect(index) }
                         .semantics { role = Role.Tab; contentDescription = label },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -257,7 +228,7 @@ fun MuviGlassChip(
     val pressed by interaction.collectIsPressedAsState()
     val container by animateColorAsState(
         targetValue = when {
-            selected -> MuviColors.Accent.copy(alpha = 0.88f)
+            selected -> MuviColors.Accent.copy(alpha = 0.92f)
             dark -> Color.White.copy(alpha = 0.10f)
             else -> Color(0xFF55478C).copy(alpha = 0.08f)
         },
@@ -299,6 +270,7 @@ fun MuviGlassChip(
             ),
             color = content,
             maxLines = 1,
+            softWrap = false,
         )
     }
 }

@@ -111,6 +111,7 @@ import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
+import com.muvi.designsystem.backdrop.GlassIconButton
 import com.muvi.designsystem.components.MuviGlassSegmented
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
@@ -1086,20 +1087,16 @@ private fun VideoHeader(
             }
         }
         if (showSelect) {
-            IconButton(onClick = onSelect) {
-                Icon(Icons.Outlined.Checklist, contentDescription = "Select videos", tint = MuviColors.TextSecondary)
-            }
+            GlassIconButton(Icons.Outlined.Checklist, "Select videos", onSelect)
         }
-        IconButton(onClick = onToggleSearch) {
-            Icon(
-                imageVector = if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                contentDescription = "Search videos",
-                tint = MuviColors.TextSecondary
-            )
-        }
-        IconButton(onClick = onOpenSort) {
-            Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = "Sort videos: ${sort.label}", tint = MuviColors.TextSecondary)
-        }
+        GlassIconButton(
+            if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+            "Search videos", onToggleSearch,
+        )
+        GlassIconButton(
+            Icons.AutoMirrored.Outlined.Sort,
+            "Sort videos: ${sort.label}", onOpenSort,
+        )
     }
 }
 

@@ -86,7 +86,7 @@ fun PreviewSheet(
     onQueued: () -> Unit,
     onRetry: () -> Unit = {},
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)) {
         when (state) {
             PreviewState.None -> Unit
             is PreviewState.Inspecting -> Loading(state.phase, onCancel = onDismiss)

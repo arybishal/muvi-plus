@@ -9,7 +9,14 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -30,14 +37,19 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -60,7 +72,11 @@ import com.muvi.designsystem.theme.LocalReducedEffects
 import com.muvi.designsystem.backdrop.MuviBackdrop
 import com.muvi.designsystem.backdrop.muviGlassSurface
 import com.muvi.designsystem.backdrop.muviRecordBackdrop
+import com.muvi.designsystem.backdrop.GlassConfig
+import com.muvi.designsystem.backdrop.LocalGlassConfig
+import com.muvi.designsystem.backdrop.glassSurface
 import com.muvi.designsystem.backdrop.rememberMuviBackdrop
+import com.muvi.designsystem.backdrop.tabIndexForFraction
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.feature.downloader.engine.MediaEngine
 import java.io.File
@@ -118,6 +134,9 @@ fun MuviRoot(
         }
     }
 
+    CompositionLocalProvider(
+        LocalGlassConfig provides GlassConfig(enabled = !reduced)
+    ) {
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -138,7 +157,7 @@ fun MuviRoot(
                                .muviRecordBackdrop(backdrop)
                            else Modifier.padding(inner),
                 enterTransition = { fadeIn(animationSpec = tween(animMs)) },
-                exitTransition = { fadeOut(animationSpec = tween(animMs)) },
+                exitTransition = { fadeOut(animationSpec = tween(0)) }, // R8 no ghost overlap
             ) {
                 composable(MuviDestination.Downloads.route) {
                     DownloadsScreen(
@@ -232,81 +251,114 @@ fun MuviRoot(
             )
         }
     }
+    }
 }
 
-/** Floating pill dock from the approved prototype: selected tab is an orange pill with label. */
+/** Exact LiquidGlassKit v3 tab pill (FileSpace v0.3.0 verbatim values). */
 @Composable
 private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (MuviDestination) -> Unit) {
     val reduced = LocalReducedEffects.current
+    val haptics = LocalHapticFeedback.current
+    val entries = MuviDestination.entries
+    val selectedIndex = entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    var dragFraction by remember { mutableStateOf<Float?>(null) }
+    val targetFraction = dragFraction
+        ?: ((selectedIndex + 0.5f) / entries.size)
+    val indicatorFraction by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = targetFraction,
+        animationSpec = if (reduced) tween(0)
+        else spring(dampingRatio = 0.8f, stiffness = 500f),
+        label = "dockIndicator",
+    )
+    val previewIndex = tabIndexForFraction(targetFraction, entries.size)
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(horizontal = 34.dp, vertical = 10.dp)
     ) {
-        // Liquid Glass capsule: translucent, specular border, soft shadow.
-        Surface(
-            shape = RoundedCornerShape(32.dp),
-            color = Color.Transparent,
-            modifier = Modifier.fillMaxWidth().muviGlassSurface(
-                shape = RoundedCornerShape(32.dp),
-                backdrop = backdrop,
-                tint = MaterialTheme.colorScheme.surfaceContainerHigh,
-                // Readability over bright posters (v1.0.18 screenshot:
-                // inactive icons washed out in light mode). Blur stays.
-                surfaceAlpha = if (
-                    MaterialTheme.colorScheme.background.luminance() < 0.5f
-                ) 0.55f else 0.72f,
-            )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .glassSurface(backdrop, RoundedCornerShape(999.dp))
+                .clip(RoundedCornerShape(999.dp))
+                .pointerInput(entries.size) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset ->
+                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            val f = (change.position.x / size.width).coerceIn(0f, 1f)
+                            val before = tabIndexForFraction(
+                                dragFraction ?: f, entries.size)
+                            dragFraction = f
+                            if (tabIndexForFraction(f, entries.size) != before) {
+                                haptics.performHapticFeedback(
+                                    HapticFeedbackType.TextHandleMove)
+                            }
+                        },
+                        onDragEnd = {
+                            dragFraction?.let {
+                                onSelect(entries[tabIndexForFraction(it, entries.size)])
+                            }
+                            dragFraction = null
+                        },
+                        onDragCancel = { dragFraction = null },
+                    )
+                }
+                .padding(horizontal = 6.dp, vertical = 5.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(58.dp)
-                    .padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                MuviDestination.entries.forEach { dest ->
-                    val selected = currentRoute == dest.route
-                    val tint by animateColorAsState(
-                        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        animationSpec = tween(if (reduced) 0 else 180),
-                        label = "navTint"
-                    )
-                    val weight by animateFloatAsState(
-                        targetValue = if (selected) 1.45f else 1f,
-                        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
-                        label = "navWeight"
-                    )
-                    Row(
-                        modifier = Modifier
-                            .weight(weight)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(24.dp))
-                            .background(
-                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                                else Color.Transparent
-                            )
-                            .clickable { onSelect(dest) }
-                            .semantics { role = Role.Tab; contentDescription = dest.label },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(22.dp)
+            // Sliding indicator: surface @0.92, height 46dp (exact kit).
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val itemWidth = maxWidth / entries.size
+                Box(
+                    Modifier
+                        .offset(x = itemWidth * (indicatorFraction * entries.size - 0.5f)
+                            .coerceIn(0f, (entries.size - 1).toFloat()))
+                        .width(itemWidth)
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            RoundedCornerShape(999.dp),
                         )
-                        if (selected) {
-                            Spacer(Modifier.width(6.dp))
+                )
+                Row(Modifier.fillMaxWidth()) {
+                    entries.forEachIndexed { index, dest ->
+                        val selected = index == previewIndex
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 46.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { onSelect(dest) }
+                                .semantics {
+                                    role = Role.Tab
+                                    contentDescription = dest.label
+                                },
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (selected) dest.selectedIcon
+                                else dest.unselectedIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = if (selected) 1f else 0.88f),
+                                modifier = Modifier.size(20.dp),
+                            )
                             Text(
                                 text = dest.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = tint,
-                                maxLines = 1
+                                fontSize = 11.sp,
+                                fontWeight = if (selected)
+                                    androidx.compose.ui.text.font.FontWeight.SemiBold
+                                else androidx.compose.ui.text.font.FontWeight.Normal,
+                                color = MaterialTheme.colorScheme.onSurface
+                                    .copy(alpha = if (selected) 1f else 0.88f),
+                                maxLines = 1,
+                                softWrap = false,
                             )
                         }
                     }

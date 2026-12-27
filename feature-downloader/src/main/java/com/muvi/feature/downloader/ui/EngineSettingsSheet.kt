@@ -66,7 +66,7 @@ fun EngineSettingsSheet(engine: MediaEngine, settings: EngineSettings, onDismiss
     var cookieFeedback by remember { mutableStateOf<String?>(null) }
     var cookieError by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.97f)) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
