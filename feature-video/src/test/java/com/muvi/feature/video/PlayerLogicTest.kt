@@ -219,6 +219,9 @@ class PlayerLogicTest {
         assertEquals(130, subtitleMarginPx(0.88f))
         assertTrue(subtitleMarginPx(0.97f) >= 64)
         assertTrue(subtitleMarginPx(1f) >= 64)
-        assertTrue(subtitleMarginPx(0f) <= 540)
+        assertTrue(subtitleMarginPx(0f) <= 864)
+        // Dragging up must actually move embedded subtitles up.
+        assertTrue(subtitleMarginPx(0.3f) > subtitleMarginPx(0.6f))
+        assertTrue(subtitleMarginPx(0.6f) > subtitleMarginPx(0.88f))
     }
 }

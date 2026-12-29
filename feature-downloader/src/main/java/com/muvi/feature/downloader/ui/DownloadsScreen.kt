@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -248,17 +249,17 @@ fun DownloadsScreen(
     // Fixed top section (title, paste box, quality chips, Download button, filter tabs)
     // stays put like Videos/Library; only the downloads list below scrolls.
     Column(
-        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Column {
                 Text("Downloads", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    "Paste a link from YouTube, TikTok, Instagram and more",
+                    "YouTube, TikTok, Instagram and more",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -377,7 +378,7 @@ fun DownloadsScreen(
                     }
                 }
                 Text(
-                    "Saved to Download/MUVI · Respect creators' work and intellectual property rights.",
+                    "Saved to Download/MUVI · Respect creators' rights.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -414,7 +415,7 @@ fun DownloadsScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    "Your downloads",
+                    "Downloads list",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f),
@@ -426,7 +427,7 @@ fun DownloadsScreen(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.clip(RoundedCornerShape(50))
                             .clickable { engine.clearHistory() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 12.dp, vertical = 12.dp),
                     )
                 }
             }

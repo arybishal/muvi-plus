@@ -31,7 +31,7 @@ fun MuviPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 46.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = shape,
         colors = ButtonDefaults.buttonColors(
             containerColor = MuviColors.Accent,
@@ -54,7 +54,7 @@ fun MuviSecondaryButton(
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(MuviRadius.pill),
         colors = ButtonDefaults.outlinedButtonColors(
             containerColor = MuviColors.Surface,
@@ -70,7 +70,7 @@ fun MuviSecondaryButton(
 fun MuviGhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     TextButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(MuviRadius.pill)
     ) {
         Text(text, color = MuviColors.Accent)
@@ -82,7 +82,7 @@ fun MuviGhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
 fun MuviGhostButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
     TextButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 40.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(MuviRadius.pill),
         content = content
     )

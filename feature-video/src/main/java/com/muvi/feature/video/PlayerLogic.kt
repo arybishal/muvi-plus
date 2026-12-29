@@ -231,4 +231,4 @@ internal fun dedupeShelves(
  * fullscreen/Fill cropping never pushes subtitles below the screen.
  */
 internal fun subtitleMarginPx(posYFraction: Float): Int =
-    ((1f - posYFraction.coerceIn(0.08f, 0.92f)) * 1080f).toInt().coerceIn(64, 540)
+    ((1f - posYFraction.coerceIn(0.08f, 0.92f)) * 1080f).toInt().coerceIn(64, 864)

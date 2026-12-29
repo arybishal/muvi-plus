@@ -18,6 +18,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
@@ -1480,7 +1481,7 @@ private fun VideoShelfCard(
             VideoThumbnailBox(
                 video = video,
                 progress = resumeFraction(video),
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                modifier = Modifier.fillMaxWidth().aspectRatio(com.muvi.designsystem.theme.MuviImageRatio.feature)
             )
             if (selectionMode) {
                 SelectionBadge(
@@ -1621,7 +1622,7 @@ private fun VideoListItem(
             VideoThumbnailBox(
                 video = video,
                 progress = resumeFraction(video),
-                modifier = Modifier.width(148.dp).aspectRatio(16f / 9f)
+                modifier = Modifier.width(148.dp).aspectRatio(com.muvi.designsystem.theme.MuviImageRatio.feature)
             )
             Spacer(Modifier.width(MuviSpacing.md))
             Column(modifier = Modifier.weight(1f)) {
@@ -1691,7 +1692,7 @@ private fun VideoPosterCard(
             VideoThumbnailBox(
                 video = video,
                 progress = resumeFraction(video),
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                modifier = Modifier.fillMaxWidth().aspectRatio(com.muvi.designsystem.theme.MuviImageRatio.feature)
             )
             if (selectionMode) {
                 SelectionBadge(
@@ -1784,7 +1785,7 @@ private fun VideoCompactRow(
                 progress = resumeFraction(video),
                 showDurationBadge = false,
                 showPlayCircle = false,
-                modifier = Modifier.width(64.dp).aspectRatio(16f / 9f)
+                modifier = Modifier.width(64.dp).aspectRatio(com.muvi.designsystem.theme.MuviImageRatio.feature)
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -2020,13 +2021,14 @@ private fun VideoDetailsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = MuviSpacing.md)
-                .padding(bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .imePadding()
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             VideoThumbnailBox(
                 video = video,
                 progress = resumeFraction(video),
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+                modifier = Modifier.fillMaxWidth().aspectRatio(com.muvi.designsystem.theme.MuviImageRatio.feature)
             )
             Text(
                 text = clean.title,
@@ -2146,8 +2148,8 @@ private fun FolderOptionsSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = MuviSpacing.md).padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = MuviSpacing.md).padding(bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(

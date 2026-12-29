@@ -93,7 +93,7 @@ fun MuviFilterChip(
     ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
             style = MaterialTheme.typography.labelLarge,
             color = textColor,
             maxLines = 1
@@ -145,10 +145,10 @@ fun MuviCirclePlayButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Surface(
         shape = CircleShape,
         color = MuviColors.SurfaceElevated,
-        modifier = modifier.size(34.dp).clip(CircleShape).clickable(onClick = onClick)
+        modifier = modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = MuviColors.Accent, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.PlayArrow, contentDescription = "Play", tint = MuviColors.Accent, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -179,7 +179,7 @@ fun MuviSearchBar(
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = MuviColors.TextPrimary,
             unfocusedTextColor = MuviColors.TextPrimary,
-            focusedBorderColor = MuviColors.Accent,
+            focusedBorderColor = MuviColors.Focus,
             unfocusedBorderColor = MuviColors.Border,
             cursorColor = MuviColors.Accent,
             focusedContainerColor = MuviColors.Surface,
@@ -249,7 +249,7 @@ fun MuviSectionHeader(title: String, action: String? = null, onActionClick: (() 
                 text = action,
                 style = MaterialTheme.typography.labelLarge,
                 color = MuviColors.Accent,
-                modifier = if (onActionClick != null) Modifier.clickable(onClick = onActionClick).padding(vertical = 2.dp) else Modifier
+                modifier = if (onActionClick != null) Modifier.clickable(onClick = onActionClick).padding(horizontal = 8.dp, vertical = 12.dp) else Modifier
             )
         }
     }

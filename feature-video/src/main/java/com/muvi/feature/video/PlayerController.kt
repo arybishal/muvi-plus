@@ -510,7 +510,7 @@ internal class PlayerController(
         isPlaying = autoplay
         if (autoplay) startWatchdog()
         updateMediaSession()
-        if (inBackground && backgroundPlay) showNotification()
+        showNotification()
     }
 
     /**
@@ -653,7 +653,7 @@ internal class PlayerController(
                     openQueueIndex(next)
                 } else {
                     positionMs = durationMs
-                    if (inBackground) cancelNotification()
+                    cancelNotification()
                     updateMediaSession()
                 }
             }
@@ -833,7 +833,7 @@ internal class PlayerController(
         isPlaying = true
         startWatchdog()
         updateMediaSession()
-        if (inBackground && backgroundPlay) showNotification()
+        showNotification()
     }
 
     fun pause() {
@@ -841,7 +841,7 @@ internal class PlayerController(
         isPlaying = false
         saveProgress()
         updateMediaSession()
-        if (inBackground && backgroundPlay) showNotification()
+        showNotification()
     }
 
     fun seekTo(targetMs: Long) {
@@ -1077,15 +1077,36 @@ internal class PlayerController(
         if (overlayCues.isEmpty()) reloadPreservingPosition()
     }
 
-    /** Live drag update (overlay follows instantly; nothing persisted yet). */
+    private var placementSavedSpuTrack: Int? = null
+
+    /**
+     * Placement started. libVLC has no live subtitle-margin setter
+     * (verified in the 3.7.0 API: only track/delay), so for embedded
+     * tracks the real subtitle is hidden while dragging and the sample
+     * line the user drags IS the position; on release the media reloads
+     * with --sub-margin for exactly that spot and the track is restored.
+     * Overlay (SRT/VTT) cues move live, no reload needed.
+     */
+    fun beginSubtitlePlacement() {
+        if (overlayCues.isEmpty() && placementSavedSpuTrack == null) {
+            val current = runCatching { player.spuTrack }.getOrDefault(-1)
+            if (current >= 0) {
+                placementSavedSpuTrack = current
+                runCatching { player.setSpuTrack(-1) }
+            }
+        }
+    }
+
+    /** Live drag update (overlay/sample follows instantly; nothing persisted yet). */
     fun moveSubtitle(xFraction: Float, yFraction: Float) {
         subtitlePosX = xFraction.coerceIn(0.05f, 0.95f)
         subtitlePosY = yFraction.coerceIn(0.08f, 0.92f)
         subtitlePositionCustom = true
     }
 
-    /** Drag finished: persist. Embedded tracks get the new vertical margin. */
+    /** Drag finished: persist. Embedded tracks reload with the new margin. */
     fun commitSubtitlePosition() {
+        beginSubtitlePlacement()
         prefs.edit()
             .putFloat(KEY_SUB_POS_X, subtitlePosX)
             .putFloat(KEY_SUB_POS_Y, subtitlePosY)
@@ -1128,7 +1149,8 @@ internal class PlayerController(
     private fun reloadPreservingPosition() {
         val current = item ?: return
         val wasPlaying = player.isPlaying
-        pendingTrackRestore = player.audioTrack to player.spuTrack
+        pendingTrackRestore = player.audioTrack to (placementSavedSpuTrack ?: player.spuTrack)
+        placementSavedSpuTrack = null
         openMedia(current, positionMs, autoplay = wasPlaying, softwareDecode = currentSoftwareDecode)
         player.rate = speed
         player.setSpuDelay(spuDelayMs * 1000L)
@@ -1293,7 +1315,7 @@ internal class PlayerController(
         backgroundPlay = enabled
         if (!enabled && inBackground) {
             pause()
-            cancelNotification()
+            showNotification()
         }
     }
 
@@ -1313,20 +1335,22 @@ internal class PlayerController(
         saveProgress()
         if (backgroundPlay && player.isPlaying) {
             detachViews()
-            showNotification()
         } else {
             resumeOnReturn = player.isPlaying
             if (resumeOnReturn) player.pause()
             isPlaying = false
             detachViews()
         }
+        // Controls stay in the shade/lock screen either way: playing with
+        // background play, paused (tap Play to resume) without it.
+        showNotification()
         updateMediaSession()
     }
 
     fun onAppStart() {
         val wasInBackground = inBackground
         inBackground = false
-        cancelNotification()
+        if (item != null) showNotification()
         if (!wasInBackground) return
         if (layoutRef != null && (!viewsAttached || voutLost)) forceAttach()
         if (resumeOnReturn) {
@@ -1370,66 +1394,22 @@ internal class PlayerController(
         )
     }
 
+    /**
+     * Ongoing media controls from playback start (foreground service),
+     * not only in background. Permission is requested by the player
+     * screen; without it Android hides the notification but playback
+     * and the media session still work.
+     */
     private fun showNotification() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            appContext.checkSelfPermission(
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
         val current = item ?: return
-        val launchIntent = appContext.packageManager
-            .getLaunchIntentForPackage(appContext.packageName)
-        val contentIntent = launchIntent?.let {
-            PendingIntent.getActivity(
-                appContext, 0, it,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        }
-        val playing = player.isPlaying
-        val notification = Notification.Builder(appContext, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
-            .setContentTitle(current.title)
-            .setContentText(if (playing) "Playing in background" else "Paused")
-            .setContentIntent(contentIntent)
-            .setOngoing(playing)
-            .setOnlyAlertOnce(true)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_previous, "Previous",
-                    actionPendingIntent(ACTION_PREVIOUS, 1)
-                ).build()
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    if (playing) {
-                        android.R.drawable.ic_media_pause
-                    } else {
-                        android.R.drawable.ic_media_play
-                    },
-                    if (playing) "Pause" else "Play",
-                    actionPendingIntent(ACTION_TOGGLE, 2)
-                ).build()
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.R.drawable.ic_media_next, "Next",
-                    actionPendingIntent(ACTION_NEXT, 3)
-                ).build()
-            )
-            .setStyle(
-                Notification.MediaStyle()
-                    .setMediaSession(mediaSession.sessionToken)
-                    .setShowActionsInCompactView(0, 1, 2)
-            )
-            .build()
-        runCatching { notificationManager.notify(NOTIFICATION_ID, notification) }
+        PlaybackNotificationState.title = current.title
+        PlaybackNotificationState.playing = player.isPlaying
+        PlaybackNotificationState.sessionToken = mediaSession.sessionToken
+        PlaybackService.start(appContext)
     }
 
     private fun cancelNotification() {
-        runCatching { notificationManager.cancel(NOTIFICATION_ID) }
+        PlaybackService.stop(appContext)
     }
 
     private fun updateMediaSession() {
@@ -1470,11 +1450,13 @@ internal class PlayerController(
                     applyPendingSidecarAndTracks()
                     refreshChapters()
                     updateMediaSession()
+                    showNotification()
                 }
                 MediaPlayer.Event.Paused -> {
                     isPlaying = false
                     applyPendingSidecarAndTracks()
                     updateMediaSession()
+                    showNotification()
                 }
                 MediaPlayer.Event.Stopped -> {
                     isPlaying = false

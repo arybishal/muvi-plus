@@ -251,6 +251,22 @@ fun VideoPlayerScreen(
     }
 
     // Settings values can change while the player exists; follow them.
+    // Media controls need notification permission on Android 13+;
+    // ask in context (first playback), never at app launch.
+    val notificationPermission = rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { }
+    LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            runCatching {
+                notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
     LaunchedEffect(backgroundPlay) { controller.syncBackgroundPlayFromSettings(backgroundPlay) }
     LaunchedEffect(subtitleSize) { controller.syncSubtitleSizeFromSettings(subtitleSize) }
 
@@ -1187,6 +1203,7 @@ fun VideoPlayerScreen(
                             .widthIn(max = 560.dp)
                             .pointerInput(maxW, maxH) {
                                 detectDragGestures(
+                                    onDragStart = { controller.beginSubtitlePlacement() },
                                     onDragEnd = { controller.commitSubtitlePosition() },
                                     onDragCancel = { controller.commitSubtitlePosition() }
                                 ) { change, drag ->
@@ -1241,7 +1258,7 @@ fun VideoPlayerScreen(
                         .padding(top = 12.dp)
                         .clip(CircleShape)
                         .background(Color(0xCC16161D))
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
@@ -1337,7 +1354,7 @@ fun VideoPlayerScreen(
                     .clip(CircleShape)
                     .background(Color(0xCC16161D))
                     .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
-                    .clickable { subtitlePlacement = true }
+                    .clickable { controller.beginSubtitlePlacement(); subtitlePlacement = true }
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1382,6 +1399,7 @@ fun VideoPlayerScreen(
                 onHud = { showHud(it) },
                 onMoveSubtitles = {
                     sheet = PlayerSheet.NONE
+                    controller.beginSubtitlePlacement()
                     subtitlePlacement = true
                 },
                 onSecondarySubtitle = { secondaryLauncher.launch(arrayOf("*/*")) },

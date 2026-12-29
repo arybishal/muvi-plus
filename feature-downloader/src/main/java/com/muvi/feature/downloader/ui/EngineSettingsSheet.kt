@@ -1,6 +1,7 @@
 package com.muvi.feature.downloader.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -72,9 +73,10 @@ fun EngineSettingsSheet(engine: MediaEngine, settings: EngineSettings, onDismiss
                 .fillMaxWidth()
                 .heightIn(max = 720.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .imePadding()
+                .padding(horizontal = 16.dp)
                 .padding(bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text("Download settings", style = MaterialTheme.typography.titleMedium)
             Text(
