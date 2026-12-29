@@ -214,4 +214,11 @@ class PlayerLogicTest {
         assertEquals(listOf("t1"), trend.map { it.id })
         assertEquals(listOf("r1"), recent.map { it.id })
     }
+    @Test
+    fun `subtitle margin always safe from screen bottom`() {
+        assertEquals(130, subtitleMarginPx(0.88f))
+        assertTrue(subtitleMarginPx(0.97f) >= 64)
+        assertTrue(subtitleMarginPx(1f) >= 64)
+        assertTrue(subtitleMarginPx(0f) <= 540)
+    }
 }

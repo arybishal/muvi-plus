@@ -183,6 +183,51 @@ internal class PlayerController(
     var eqPresetIndex by mutableIntStateOf(prefs.getInt(KEY_EQ_PRESET, -1)); private set
     var eqPreAmp by mutableFloatStateOf(prefs.getFloat(KEY_EQ_PREAMP, 0f)); private set
     var eqBands by mutableStateOf(loadEqBands()); private set
+    // v1.0.24 extras (persisted)
+    var audioBoost by mutableStateOf(prefs.getBoolean(KEY_BOOST, false)); private set
+    var dialogueClear by mutableStateOf(prefs.getBoolean(KEY_DIALOGUE, false)); private set
+    var nightMode by mutableStateOf(prefs.getBoolean(KEY_NIGHT, false)); private set
+    var nightIntensity by mutableFloatStateOf(prefs.getFloat(KEY_NIGHT_INT, 0.45f)); private set
+    var statsOverlay by mutableStateOf(prefs.getBoolean(KEY_STATS_OVERLAY, false)); private set
+    var secondaryCues by mutableStateOf<List<SubtitleCue>>(emptyList()); private set
+    var secondaryName by mutableStateOf<String?>(null); private set
+    var autoNextCancelledFor by mutableStateOf<String?>(null)
+    val hasNext: Boolean get() = nextQueueIndex(queueIndex, queue.size, loopMode) != null
+    val nextTitle: String? get() = nextQueueIndex(queueIndex, queue.size, loopMode)?.let { queue.getOrNull(it)?.title }
+    fun appContextForIntent(): Context = appContext
+    @JvmName("setAudioBoostAction")
+    fun setAudioBoost(on: Boolean) { audioBoost = on; prefs.edit().putBoolean(KEY_BOOST, on).apply(); applyBoost() }
+    fun applyBoost() { runCatching { player.volume = if (audioBoost) 200 else 100 } }
+    @JvmName("setDialogueClearAction")
+    fun setDialogueClear(on: Boolean) {
+        dialogueClear = on; prefs.edit().putBoolean(KEY_DIALOGUE, on).apply()
+        if (on) applyNamedEqPreset("Dialogue") else if (eqEnabled) applyEqualizer()
+    }
+    @JvmName("setNightModeAction")
+    fun setNightMode(on: Boolean) { nightMode = on; prefs.edit().putBoolean(KEY_NIGHT, on).apply() }
+    @JvmName("setNightIntensityAction")
+    fun setNightIntensity(v: Float) { nightIntensity = v.coerceIn(0.1f, 0.85f); prefs.edit().putFloat(KEY_NIGHT_INT, nightIntensity).apply() }
+    @JvmName("setStatsOverlayAction")
+    fun setStatsOverlay(on: Boolean) { statsOverlay = on; prefs.edit().putBoolean(KEY_STATS_OVERLAY, on).apply(); if (on) refreshStats() }
+    fun setSecondaryCues(cues: List<SubtitleCue>, name: String?) { secondaryCues = cues; secondaryName = name }
+    fun clearSecondary() { secondaryCues = emptyList(); secondaryName = null }
+    /** Named EQ presets mapped onto however many bands the engine has. */
+    fun applyNamedEqPreset(name: String) {
+        val n = eqBands.size.coerceAtLeast(1)
+        fun curve(vararg pts: Float): List<Float> = List(n) { i ->
+            val f = if (n == 1) 0f else i.toFloat() / (n - 1) * (pts.size - 1)
+            val lo = f.toInt().coerceIn(0, pts.size - 1); val hi = (lo + 1).coerceAtMost(pts.size - 1)
+            pts[lo] + (pts[hi] - pts[lo]) * (f - lo)
+        }
+        eqBands = when (name) {
+            "Movie" -> curve(6f, 4f, 0f, 2f, 5f)
+            "Music" -> curve(5f, 2f, -1f, 2f, 6f)
+            "Dialogue" -> curve(-4f, 0f, 6f, 5f, 0f)
+            else -> curve(0f, 0f, 0f, 0f, 0f)
+        }
+        eqPreAmp = if (name == "Flat") 0f else 2f
+        eqEnabled = true; eqPresetIndex = -1; persistEq(); applyEqualizer()
+    }
 
     val eqPresetNames: List<String> by lazy {
         runCatching {
@@ -296,6 +341,7 @@ internal class PlayerController(
         player.getVLCVout().addCallback(voutCallback)
         player.setEventListener { event -> onPlayerEvent(event) }
         if (eqEnabled) applyEqualizer()
+        applyBoost()
         startPositionPoll()
         viewModelScope.launch { loadInitial() }
     }
@@ -954,6 +1000,17 @@ internal class PlayerController(
         return added
     }
 
+    fun addSecondarySubtitle(uri: Uri, displayName: String): Boolean {
+        val parsed = runCatching {
+            appContext.contentResolver.openInputStream(uri)?.use {
+                SubtitleCues.parse(it.readBytes().decodeToString())
+            }
+        }.getOrNull().orEmpty()
+        if (parsed.isEmpty()) return false
+        setSecondaryCues(parsed, displayName)
+        return true
+    }
+
     fun adjustSubtitleDelay(deltaMs: Long) {
         spuDelayMs = (spuDelayMs + deltaMs).coerceIn(-60_000L, 60_000L)
         player.setSpuDelay(spuDelayMs * 1000L)
@@ -1023,7 +1080,7 @@ internal class PlayerController(
     /** Live drag update (overlay follows instantly; nothing persisted yet). */
     fun moveSubtitle(xFraction: Float, yFraction: Float) {
         subtitlePosX = xFraction.coerceIn(0.05f, 0.95f)
-        subtitlePosY = yFraction.coerceIn(0.05f, 0.97f)
+        subtitlePosY = yFraction.coerceIn(0.08f, 0.92f)
         subtitlePositionCustom = true
     }
 
@@ -1088,10 +1145,11 @@ internal class PlayerController(
         // Dragged position for embedded tracks: libVLC can only shift
         // subtitles vertically (--sub-margin, px from the bottom on a
         // 1080p reference). Sideways placement needs the overlay renderer.
-        if (subtitlePositionCustom) {
-            val marginPx = ((1f - subtitlePosY) * 1080f).toInt().coerceAtLeast(0)
-            options += "--sub-margin=$marginPx"
-        }
+        // Always set a safe bottom margin: with no margin libVLC renders
+        // at the video's bottom edge, which Fill/fullscreen cropping
+        // pushes below the visible screen.
+        val marginPx = subtitleMarginPx(subtitlePosY)
+        options += "--sub-margin=$marginPx"
         return options
     }
 
@@ -1192,6 +1250,7 @@ internal class PlayerController(
         eqPresetIndex = -1
         if (persist) persistEq()
         if (eqEnabled) applyEqualizer()
+        applyBoost()
     }
 
     fun setEqPreAmp(value: Float, persist: Boolean) {
@@ -1199,6 +1258,7 @@ internal class PlayerController(
         eqPresetIndex = -1
         if (persist) persistEq()
         if (eqEnabled) applyEqualizer()
+        applyBoost()
     }
 
     private fun persistEq() {
@@ -1595,6 +1655,11 @@ internal class PlayerController(
         private const val KEY_EQ_PRESET = "eq_preset"
         private const val KEY_EQ_PREAMP = "eq_preamp"
         private const val KEY_EQ_BANDS = "eq_bands"
+        private const val KEY_BOOST = "audio_boost"
+        private const val KEY_DIALOGUE = "dialogue_clear"
+        private const val KEY_NIGHT = "night_mode"
+        private const val KEY_NIGHT_INT = "night_intensity"
+        private const val KEY_STATS_OVERLAY = "stats_overlay"
 
         fun factory(
             context: Context,

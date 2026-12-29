@@ -100,6 +100,8 @@ import androidx.compose.material.icons.outlined.Screenshot
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Bedtime
+import androidx.compose.material.icons.outlined.Cast
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -174,11 +176,11 @@ private enum class FrameRateMode(val label: String, val fps: Float) {
 
 private enum class PlayerSheet {
     NONE, OVERFLOW, SPEED, AUDIO, SUBTITLES, SUBTITLE_STYLE, AUDIO_DELAY,
-    EQUALIZER, ASPECT, SLEEP, QUEUE, CHAPTERS, STATS, FRAME_RATE
+    EQUALIZER, ASPECT, SLEEP, QUEUE, CHAPTERS, STATS, FRAME_RATE, CAST, PARTY
 }
 
 private val SpeedPresets = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f, 4f)
-private val SleepPresets = listOf(0, 5, 10, 15, 30, 60)
+private val SleepPresets = listOf(0, 15, 30, 45, 60)
 
 /**
  * Full-screen video player. [videoId] is normally a library id; it may also
@@ -541,6 +543,17 @@ fun VideoPlayerScreen(
         }
     }
 
+    val secondaryLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val name = queryDisplayName(context, uri) ?: "subtitle"
+        val added = controller.addSecondarySubtitle(uri, name)
+        Toast.makeText(context, if (added) "Secondary subtitle loaded" else "Could not parse that subtitle (SRT/VTT only)", Toast.LENGTH_SHORT).show()
+    }
+    val party = remember { WatchParty() }
+    var partyStatus by remember { mutableStateOf<String?>(null) }
+    DisposableEffect(Unit) { onDispose { party.stop() } }
     val audioTracks = remember(controller.trackTick) { controller.audioTracks() }
     val subtitleTracks = remember(controller.trackTick, controller.subtitleDisabled) {
         controller.subtitleTracks()
@@ -936,6 +949,8 @@ fun VideoPlayerScreen(
                 },
                 onSpeedLongPress = { sheet = PlayerSheet.SPEED },
                 onAudio = { sheet = PlayerSheet.AUDIO },
+                onSleep = { sheet = PlayerSheet.SLEEP },
+                onCast = { sheet = PlayerSheet.CAST },
                 onOverflow = { sheet = PlayerSheet.OVERFLOW },
                 onSeek = { target ->
                     controller.seekTo(target)
@@ -1154,13 +1169,18 @@ fun VideoPlayerScreen(
                             .layout { measurable, constraints ->
                                 val placeable = measurable.measure(constraints)
                                 layout(placeable.width, placeable.height) {
+                                    // Safe area: never below/above screen,
+                                    // even fullscreen or after rotation.
+                                    val safeX = 24
+                                    val safeTop = 48
+                                    val safeBottom = 72
                                     placeable.placeRelative(
                                         (controller.subtitlePosX * maxW -
                                             placeable.width / 2f).toInt()
-                                            .coerceIn(0, (maxW - placeable.width).toInt().coerceAtLeast(0)),
+                                            .coerceIn(safeX, (maxW - placeable.width - safeX).toInt().coerceAtLeast(safeX)),
                                         (controller.subtitlePosY * maxH -
                                             placeable.height / 2f).toInt()
-                                            .coerceIn(0, (maxH - placeable.height).toInt().coerceAtLeast(0))
+                                            .coerceIn(safeTop, (maxH - placeable.height - safeBottom).toInt().coerceAtLeast(safeTop))
                                     )
                                 }
                             }
@@ -1231,6 +1251,15 @@ fun VideoPlayerScreen(
                     )
                     Spacer(Modifier.width(14.dp))
                     Text(
+                        "Reset",
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.clickable {
+                            controller.resetSubtitleCustomization()
+                        }
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Text(
                         "Done",
                         color = MuviOrange,
                         style = MaterialTheme.typography.labelLarge.copy(
@@ -1242,6 +1271,81 @@ fun VideoPlayerScreen(
                         }
                     )
                 }
+            }
+        }
+
+        // Night mode dim + stats overlay + skip intro + auto-next card.
+        if (controller.nightMode && !inPip) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = controller.nightIntensity)))
+        }
+        if (controller.statsOverlay && !inPip) {
+            StatsOverlayBox(controller, Modifier.align(Alignment.TopStart).statusBarsPadding().padding(start = 12.dp, top = 56.dp))
+        }
+        val intro = if (!inPip && !isLocked) introChapter(controller.chapters, controller.positionMs) else null
+        if (intro != null) {
+            ExtrasPill(
+                "Skip intro ⏭",
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(end = 16.dp, bottom = 150.dp)
+            ) { controller.seekTo(introEndMs(controller.chapters, intro)) }
+        }
+        val remainingMs = controller.durationMs - controller.positionMs
+        if (!inPip && controller.hasNext && controller.durationMs > 0L &&
+            remainingMs in 1..10_000L && controller.autoNextCancelledFor != controller.item?.id
+        ) {
+            Column(
+                Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 150.dp)
+                    .clip(RoundedCornerShape(14.dp)).background(Color(0xE616161D)).padding(14.dp)
+            ) {
+                Text("Next in ${remainingMs / 1000 + 1}s", color = MuviOrange, fontWeight = FontWeight.Bold)
+                Text(controller.nextTitle ?: "Next video", color = Color.White, maxLines = 1)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("Play now", color = MuviOrange, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clickable { controller.playNext() }.padding(6.dp))
+                    Text("Cancel", color = Color.White,
+                        modifier = Modifier.clickable {
+                            controller.autoNextCancelledFor = controller.item?.id
+                        }.padding(6.dp))
+                }
+            }
+        }
+        // Dual subtitle: secondary cue under the primary position.
+        if (!inPip && controller.secondaryCues.isNotEmpty() && !controller.subtitleDisabled) {
+            val sec = SubtitleCues.cueAt(controller.secondaryCues, controller.positionMs)?.text
+            if (sec != null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                    Text(
+                        sec, color = Color(0xFFFFE082), fontSize = 15.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.navigationBarsPadding().padding(bottom = 64.dp, start = 24.dp, end = 24.dp)
+                            .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp)
+                    )
+                }
+            }
+        }
+
+        // Front subtitle-position pill (controls visible + subtitles on):
+        // one tap, then drag the subtitle up/down. No menu digging.
+        if (controlsVisible && subtitlesOn && !subtitlePlacement && !isLocked &&
+            !inPip && sheet == PlayerSheet.NONE
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .navigationBarsPadding()
+                    .padding(end = 16.dp, bottom = 118.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xCC16161D))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape)
+                    .clickable { subtitlePlacement = true }
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "⇕ Subtitle",
+                    color = Color.White,
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
         }
 
@@ -1279,7 +1383,11 @@ fun VideoPlayerScreen(
                 onMoveSubtitles = {
                     sheet = PlayerSheet.NONE
                     subtitlePlacement = true
-                }
+                },
+                onSecondarySubtitle = { secondaryLauncher.launch(arrayOf("*/*")) },
+                party = party,
+                partyStatus = partyStatus,
+                onPartyStatus = { partyStatus = it }
             )
         }
     }
@@ -1310,6 +1418,8 @@ private fun PlayerOverlay(
     onSpeed: () -> Unit,
     onSpeedLongPress: () -> Unit,
     onAudio: () -> Unit,
+    onSleep: () -> Unit = {},
+    onCast: () -> Unit = {},
     onOverflow: () -> Unit,
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit
@@ -1367,7 +1477,7 @@ private fun PlayerOverlay(
                 modifier = Modifier
                     .align(Alignment.Center)
                     .fillMaxWidth()
-                    .padding(start = 56.dp, end = 140.dp)
+                    .padding(start = 56.dp, end = 230.dp)
             )
             // Front icons (one tap, no menu): audio track, rotate, PiP.
             Row(
@@ -1376,6 +1486,31 @@ private fun PlayerOverlay(
                     .padding(end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                qualityBadge(controller.item?.title ?: "", controller.stats.width, controller.stats.height)?.let { badge ->
+                    Text(
+                        badge, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.clip(CircleShape).background(Color(0xAA16161D))
+                            .border(1.dp, MuviOrange.copy(alpha = 0.7f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                }
+                OverlayIconButton(
+                    icon = Icons.Outlined.Bedtime,
+                    description = "Sleep timer",
+                    tint = if (controller.sleepMinutes > 0) MuviOrange else overlayFg,
+                    iconSize = 22.dp,
+                    modifier = Modifier.width(42.dp),
+                    onClick = onSleep
+                )
+                OverlayIconButton(
+                    icon = Icons.Outlined.Cast,
+                    description = "Cast to TV",
+                    tint = overlayFg,
+                    iconSize = 22.dp,
+                    modifier = Modifier.width(42.dp),
+                    onClick = onCast
+                )
                 if (controller.sleepMinutes > 0) {
                     Icon(
                         Icons.Outlined.Timer,
@@ -1496,6 +1631,10 @@ private fun PlayerOverlay(
                         controller.bufferingPercent
                     ),
                     seekable = controller.seekable && controller.durationMs > 0L,
+                    chapterFractions = if (controller.durationMs > 0L) {
+                        controller.chapters.map { it.timeOffsetMs.toFloat() / controller.durationMs }
+                    } else emptyList(),
+                    previewUri = controller.item?.uri,
                     onSeek = onSeek,
                     onScrubbingChange = onScrubbingChange,
                     trackColor = overlayFg,
@@ -1682,6 +1821,8 @@ private fun PlayerSeekBar(
     durationMs: Long,
     bufferedFraction: Float,
     seekable: Boolean,
+    chapterFractions: List<Float> = emptyList(),
+    previewUri: String? = null,
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
     trackColor: Color = Color.White,
@@ -1755,6 +1896,15 @@ private fun PlayerSeekBar(
                 .clip(CircleShape)
                 .background(MuviOrange)
         )
+        // Chapter markers
+        chapterFractions.forEach { f ->
+            if (f in 0.001f..0.999f) {
+                Box(
+                    modifier = Modifier.offset(x = trackWidth * f - 2.dp).size(4.dp)
+                        .clip(CircleShape).background(Color.White)
+                )
+            }
+        }
         // Thumb
         Box(
             modifier = Modifier
@@ -1768,6 +1918,11 @@ private fun PlayerSeekBar(
         scrubFraction?.let { fraction ->
             val bubbleX = (trackWidth * fraction - 34.dp)
                 .coerceIn(0.dp, (trackWidth - 68.dp).coerceAtLeast(0.dp))
+            val previewContext = LocalContext.current
+            SeekPreviewThumb(
+                previewContext, previewUri, (fraction * durationMs).toLong(),
+                Modifier.offset(x = (trackWidth * fraction - 64.dp).coerceIn(0.dp, (trackWidth - 128.dp).coerceAtLeast(0.dp)), y = (-112).dp)
+            )
             Box(
                 modifier = Modifier
                     .offset(x = bubbleX, y = (-30).dp)
@@ -1809,7 +1964,11 @@ private fun PlayerSheets(
     onScreenshot: () -> Unit,
     onFrameRate: (FrameRateMode) -> Unit,
     onHud: (String) -> Unit,
-    onMoveSubtitles: () -> Unit
+    onMoveSubtitles: () -> Unit,
+    onSecondarySubtitle: () -> Unit = {},
+    party: WatchParty? = null,
+    partyStatus: String? = null,
+    onPartyStatus: (String?) -> Unit = {}
 ) {
     val title = when (sheet) {
         PlayerSheet.OVERFLOW -> "More options"
@@ -1825,6 +1984,8 @@ private fun PlayerSheets(
         PlayerSheet.CHAPTERS -> "Chapters"
         PlayerSheet.STATS -> "Playback information"
         PlayerSheet.FRAME_RATE -> "Output frame rate"
+        PlayerSheet.CAST -> "Cast to TV"
+        PlayerSheet.PARTY -> "Watch party (LAN)"
         PlayerSheet.NONE -> ""
     }
     SheetHost(title = title, onClose = onClose) {
@@ -1896,6 +2057,16 @@ private fun PlayerSheets(
                     selected = false,
                     onClick = onOpenSubtitleFile
                 )
+                SheetRow(
+                    title = "Dual subtitle (secondary)…",
+                    value = controller.secondaryName ?: "Second SRT/VTT shown below the first",
+                    selected = controller.secondaryCues.isNotEmpty(),
+                    onClick = onSecondarySubtitle
+                )
+                if (controller.secondaryCues.isNotEmpty()) {
+                    SheetRow(title = "Turn off secondary subtitle", value = null,
+                        onClick = { controller.clearSecondary() })
+                }
                 SheetSectionLabel("Subtitle delay · ${delayLabel(controller.spuDelayMs)}")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetChip("-0.5s", false) { controller.adjustSubtitleDelay(-500L) }
@@ -2134,9 +2305,97 @@ private fun PlayerSheets(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+            PlayerSheet.CAST -> CastSheet(controller)
+            PlayerSheet.PARTY -> PartySheet(controller, party, partyStatus, onPartyStatus)
             PlayerSheet.NONE -> Unit
         }
     }
+}
+
+@Composable
+private fun CastSheet(controller: PlayerController) {
+    var devices by remember { mutableStateOf<List<String>?>(null) }
+    var note by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) { devices = discoverDlna() }
+    Text(
+        "TVs and DLNA renderers on this Wi-Fi. Chromecast needs Google Cast " +
+            "support, which this build does not bundle — DLNA devices found " +
+            "are listed honestly; sending a local file to them is not " +
+            "supported yet.",
+        color = MuviColors.TextSecondary, style = MaterialTheme.typography.bodySmall
+    )
+    when {
+        devices == null -> SheetEmpty("Searching this Wi-Fi…")
+        devices!!.isEmpty() -> SheetEmpty("No DLNA TV found on this Wi-Fi.")
+        else -> devices!!.forEach { d ->
+            SheetRow(title = d, value = "DLNA renderer", onClick = {
+                note = "Found $d — streaming local files to DLNA is not supported yet."
+            })
+        }
+    }
+    note?.let { Text(it, color = MuviColors.TextSecondary, style = MaterialTheme.typography.bodySmall) }
+}
+
+@Composable
+private fun PartySheet(
+    controller: PlayerController,
+    party: WatchParty?,
+    status: String?,
+    onStatus: (String?) -> Unit
+) {
+    var code by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Text(
+        "Same Wi-Fi only, no server. Host shares a code (its Wi-Fi address); " +
+            "guests open the same video and follow play, pause and seek.",
+        color = MuviColors.TextSecondary, style = MaterialTheme.typography.bodySmall
+    )
+    SheetRow(
+        title = "Host this video",
+        value = lanIp()?.let { "Your code: $it" } ?: "No Wi-Fi address found",
+        selected = party?.hosting == true,
+        onClick = {
+            val ip = lanIp()
+            if (ip == null || party == null) {
+                onStatus("No Wi-Fi address — join a Wi-Fi network first.")
+            } else {
+                party.host {
+                    "MUVI1|${if (controller.isPlaying) 1 else 0}|${controller.positionMs}|${controller.item?.title ?: ""}"
+                }
+                onStatus("Hosting — guests join with code $ip")
+            }
+        }
+    )
+    androidx.compose.material3.OutlinedTextField(
+        value = code, onValueChange = { code = it.trim() },
+        label = { Text("Host code (e.g. 192.168.1.5)") },
+        singleLine = true, modifier = Modifier.fillMaxWidth()
+    )
+    SheetRow(
+        title = "Join party",
+        value = "Follow the host's play / pause / seek",
+        selected = party?.joinedHost != null,
+        onClick = {
+            if (code.isBlank() || party == null) {
+                onStatus("Enter the host code first.")
+            } else {
+                party.join(code) { playing, pos ->
+                    scope.launch {
+                        if (pos >= 0 && kotlin.math.abs(pos - controller.positionMs) > 2500) {
+                            controller.seekTo(pos)
+                        }
+                        if (playing && !controller.isPlaying) controller.play()
+                        if (!playing && controller.isPlaying) controller.pause()
+                    }
+                }
+                onStatus("Joined $code — following host.")
+            }
+        }
+    )
+    SheetRow(title = "Stop party", value = null, onClick = {
+        party?.stop(); onStatus("Watch party stopped.")
+    })
+    status?.let { Text(it, color = MuviColors.TextSecondary, style = MaterialTheme.typography.bodySmall) }
 }
 
 @Composable
@@ -2220,6 +2479,51 @@ private fun OverflowSheet(
         onClick = { controller.cycleLoopMode() }
     )
     SheetToggleRow(
+        title = "Audio boost 200%",
+        subtitle = "Louder than maximum volume",
+        checked = controller.audioBoost,
+        onCheckedChange = { controller.setAudioBoost(it) }
+    )
+    SheetToggleRow(
+        title = "Dialogue clear",
+        subtitle = "Boost voices, cut rumble",
+        checked = controller.dialogueClear,
+        onCheckedChange = { controller.setDialogueClear(it) }
+    )
+    SheetToggleRow(
+        title = "Night mode",
+        subtitle = "Dim the picture for dark rooms",
+        checked = controller.nightMode,
+        onCheckedChange = { controller.setNightMode(it) }
+    )
+    if (controller.nightMode) {
+        SheetSectionLabel("Night intensity")
+        Slider(
+            value = controller.nightIntensity,
+            onValueChange = { controller.setNightIntensity(it) },
+            valueRange = 0.1f..0.85f
+        )
+    }
+    SheetToggleRow(
+        title = "Stats overlay",
+        subtitle = "Bitrate, fps and codec on screen",
+        checked = controller.statsOverlay,
+        onCheckedChange = { controller.setStatsOverlay(it) }
+    )
+    SheetRow(
+        icon = Icons.Outlined.Cast,
+        title = "Cast to TV",
+        value = "Find DLNA TVs on this Wi-Fi",
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.CAST) }
+    )
+    SheetRow(
+        title = "Watch party",
+        value = "Sync play/pause/seek on same Wi-Fi",
+        showChevron = true,
+        onClick = { onSheet(PlayerSheet.PARTY) }
+    )
+    SheetToggleRow(
         title = "Background play",
         subtitle = "Keep playing audio when you leave the app",
         checked = controller.backgroundPlay,
@@ -2271,6 +2575,25 @@ private fun OverflowSheet(
         showChevron = true,
         onClick = { onSheet(PlayerSheet.SUBTITLE_STYLE) }
     )
+    SheetRow(
+        title = "Search subtitles online",
+        value = "OpenSubtitles search for this title",
+        onClick = {
+            // Honest route: OpenSubtitles API needs a personal API key,
+            // so open its web search; downloaded .srt loads via Subtitles.
+            val q = android.net.Uri.encode(controller.item?.title ?: "")
+            runCatching {
+                val ctx = controller.appContextForIntent()
+                ctx.startActivity(
+                    android.content.Intent(
+                        android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("https://www.opensubtitles.com/en/search-all/q-$q")
+                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+            onClose()
+        }
+    )
     SheetSectionLabel("More")
     SheetRow(
         icon = Icons.Outlined.Speed,
@@ -2301,6 +2624,12 @@ private fun OverflowSheet(
 
 @Composable
 private fun EqualizerSheet(controller: PlayerController) {
+    SheetSectionLabel("Presets")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        listOf("Movie", "Music", "Dialogue", "Flat").forEach { name ->
+            SheetChip(name, false, Modifier.weight(1f)) { controller.applyNamedEqPreset(name) }
+        }
+    }
     SheetToggleRow(
         title = "Equalizer",
         subtitle = if (controller.eqEnabled) "On" else "Off",

@@ -224,3 +224,11 @@ internal fun dedupeShelves(
         list.filter { seen.add(it.id) }
     return Triple(take(continueWatching), take(trendingNow), take(recentlyAdded))
 }
+
+/**
+ * libVLC --sub-margin (px from bottom, 1080p reference) for a subtitle
+ * centre at [posYFraction] of screen height. Always a safe margin so
+ * fullscreen/Fill cropping never pushes subtitles below the screen.
+ */
+internal fun subtitleMarginPx(posYFraction: Float): Int =
+    ((1f - posYFraction.coerceIn(0.08f, 0.92f)) * 1080f).toInt().coerceIn(64, 540)
