@@ -256,8 +256,8 @@ class YoutubeClientsTest {
 
 class InspectBudgetTest {
     @Test fun attemptsAreCappedAndOverallIsBounded() {
-        assertEquals(60_000L, InspectBudget.attemptTimeout(0, InspectBudget.OVERALL_MS))
-        assertEquals(35_000L, InspectBudget.attemptTimeout(1, InspectBudget.OVERALL_MS))
+        assertEquals(45_000L, InspectBudget.attemptTimeout(0, InspectBudget.OVERALL_MS))
+        assertEquals(25_000L, InspectBudget.attemptTimeout(1, InspectBudget.OVERALL_MS))
         // Remaining budget wins over the cap.
         assertEquals(20_000L, InspectBudget.attemptTimeout(0, 20_000L))
         assertEquals(20_000L, InspectBudget.attemptTimeout(3, 20_000L))
@@ -268,6 +268,18 @@ class InspectBudgetTest {
         assertEquals(30_000L, InspectBudget.galleryTimeout(InspectBudget.OVERALL_MS))
         assertNull(InspectBudget.galleryTimeout(1_000L))
         // Worst case walk: caps sum inside the overall budget enforcement (deadline-checked).
-        assertTrue(InspectBudget.OVERALL_MS <= 120_000L)
+        assertTrue(InspectBudget.OVERALL_MS <= 90_000L)
+    }
+}
+
+class VideoOnlyHostTest {
+    @Test fun youtubeNeverFallsBackToPhotoCheck() {
+        // Screenshot bug v1.0.22: YouTube link stuck on "Checking for photos…".
+        assertTrue(Providers.isVideoOnlyHost("https://youtube.com/watch?v=5Grhlvp"))
+        assertTrue(Providers.isVideoOnlyHost("https://www.youtube.com/watch?v=abc"))
+        assertTrue(Providers.isVideoOnlyHost("https://youtu.be/abc"))
+        assertTrue(Providers.isVideoOnlyHost("https://m.tiktok.com/v/1"))
+        assertFalse(Providers.isVideoOnlyHost("https://instagram.com/p/abc"))
+        assertFalse(Providers.isVideoOnlyHost("https://example.com/post/1"))
     }
 }

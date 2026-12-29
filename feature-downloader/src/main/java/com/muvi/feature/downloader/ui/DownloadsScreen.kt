@@ -101,7 +101,7 @@ import java.util.Locale
 import java.util.UUID
 
 /** Sheet-level hard deadline: engine budget (120 s) plus slack for engine warm-up. */
-private const val INSPECT_UI_TIMEOUT_MS = 150_000L
+private const val INSPECT_UI_TIMEOUT_MS = 110_000L
 
 private enum class DownloadFilter(val label: String) {
     ALL("All"), ACTIVE("Active"), FINISHED("Complete"), FAILED("Failed"),
@@ -346,6 +346,7 @@ fun DownloadsScreen(
                         DownloadPreset.MP3 to "Audio",
                     ).forEach { (preset, label) ->
                         MuviGlassChip(
+                            modifier = Modifier.weight(1f),
                             label = label,
                             selected = settings.defaultPreset == preset || (preset == DownloadPreset.BEST && settings.defaultPreset !in listOf(DownloadPreset.P1080, DownloadPreset.P720, DownloadPreset.P480, DownloadPreset.MP3)),
                             onClick = { engine.updateSettings { it.copy(defaultPreset = preset) } },

@@ -258,7 +258,7 @@ fun MuviGlassChip(
                 CircleShape,
             )
             .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp)
             .semantics { role = Role.Tab; contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

@@ -84,6 +84,18 @@ object Providers {
 
     fun isYouTubeHost(url: String): Boolean = host(url) in setOf("youtube.com", "youtu.be", "music.youtube.com")
 
+    /**
+     * Hosts that only ever carry video/audio: when media extraction fails there, a photo
+     * (gallery-dl) check can never succeed — it only hangs the sheet on "Checking for
+     * photos…" and buries the real error (bot-check, private, no formats). Those links
+     * surface the media error directly, with Retry / Download anyway.
+     */
+    fun isVideoOnlyHost(url: String): Boolean = host(url) in setOf(
+        "youtube.com", "youtu.be", "music.youtube.com", "tiktok.com", "vimeo.com",
+        "twitch.tv", "dailymotion.com", "soundcloud.com", "spotify.com", "deezer.com",
+        "music.apple.com", "bilibili.com", "facebook.com", "fb.watch", "bandcamp.com",
+    )
+
     /** Counts well-formed Netscape cookie lines (7 tab-separated fields, numeric expiry). */
     fun countValidCookies(text: String): Int =
         text.lineSequence().count { raw ->

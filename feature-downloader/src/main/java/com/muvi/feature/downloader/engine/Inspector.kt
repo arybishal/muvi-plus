@@ -10,11 +10,11 @@ import java.util.concurrent.ConcurrentHashMap
 /** Hard time budget for one link inspection: never an infinite spinner. Pure logic, unit-tested. */
 object InspectBudget {
     /** Whole inspection (gallery + media + every client fallback) must finish within this. */
-    const val OVERALL_MS = 120_000L
+    const val OVERALL_MS = 90_000L
     /** First client attempt cap (JS challenge solving on a budget phone needs headroom). */
-    const val FIRST_ATTEMPT_MS = 60_000L
+    const val FIRST_ATTEMPT_MS = 45_000L
     /** Each fallback client attempt cap. */
-    const val FALLBACK_ATTEMPT_MS = 35_000L
+    const val FALLBACK_ATTEMPT_MS = 25_000L
     /** Photo/gallery read cap. */
     const val GALLERY_MS = 30_000L
     /** Below this much remaining time, starting another attempt is pointless. */
@@ -113,6 +113,9 @@ class Inspector(private val engine: MediaEngine) {
         if (cancelled.contains(session)) throw error
         if (error.message?.contains("cancelled", true) == true) throw error
         if (System.currentTimeMillis() >= deadline) throw error
+        // Video/audio-only hosts (YouTube & co.) have no photos to find: never send them
+        // to the gallery engine — surface the real media error at once.
+        if (Providers.isVideoOnlyHost(url)) throw error
         // The download engine found no video: its photos, if any.
         onPhase?.invoke("Checking for photos…")
         try { inspectPhotos(url, session, deadline) } catch (photoError: Exception) { throw moreInformative(error, photoError) }
