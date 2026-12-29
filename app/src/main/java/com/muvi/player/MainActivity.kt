@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
             val rate = currentDisplay()?.refreshRate ?: 60f
             frameTiming = FrameTimingMonitor(window, rate).also { it.start() }
         }
-        handleIntent(intent)
+        runCatching { handleIntent(intent) }
         val container = (application as MuviApp).container
         setContent {
             val themeModeName by container.preferences.themeModeFlow
@@ -141,6 +141,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun requestMaxRefreshRate() {
+        runCatching { requestMaxRefreshRateInner() }
+    }
+
+    private fun requestMaxRefreshRateInner() {
         val display = currentDisplay() ?: return
         val maxRate = display.supportedModes?.maxOfOrNull { it.refreshRate } ?: return
         window.attributes = window.attributes.apply { preferredRefreshRate = maxRate }

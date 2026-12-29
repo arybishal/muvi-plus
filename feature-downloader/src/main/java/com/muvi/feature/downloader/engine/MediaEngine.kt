@@ -72,7 +72,7 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     val settings: StateFlow<EngineSettings> = _settings.asStateFlow()
 
     private val _tools = MutableStateFlow(
-        listOf(ToolStatus("yt-dlp", "checking", null), ToolStatus("ffmpeg", "ready", null), ToolStatus("photo engine", "ready", null)),
+        listOf(ToolStatus("yt-dlp", "idle", null), ToolStatus("ffmpeg", "ready", null), ToolStatus("photo engine", "ready", null)),
     )
     val tools: StateFlow<List<ToolStatus>> = _tools.asStateFlow()
 
@@ -98,10 +98,10 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
     private val runner = DownloadRunner(this)
 
     init {
-        records = loadQueue()
+        records = runCatching { loadQueue() }.getOrDefault(emptyList())
         publish()
         _hasCookies.value = cookiesFile.isFile
-        publishTools(phase = "checking")
+        publishTools(phase = "idle")
         // A restart cannot keep a process alive: interrupted transfers come back paused and resume manually.
         records = records.map { record ->
             if (record.job.status.active) record.copy(job = record.job.copy(status = JobStatus.PAUSED, phase = "Interrupted · tap resume", speed = null, eta = null))
@@ -112,7 +112,10 @@ class MediaEngine(private val context: Context, private val repo: MediaRepositor
         scope.scheduleWithFixedDelay({ runCatching { tick() } }, 2, 2, TimeUnit.SECONDS)
         // Warm up init + update check in the background; the first inspect/download also gates on
         // awaitEngineReady(), so it can never race ahead with the stale bundled engine.
-        pool.execute { awaitEngineReady() } // awaitEngineReady never throws; failures publish an error state
+        // v1.0.26 LDPlayer launch-crash fix: NO native engine warm-up at app
+        // startup. yt-dlp/python/ffmpeg extraction+init now runs lazily on the
+        // first inspect/download/manual update (awaitEngineReady gates those),
+        // so MainActivity opens even if a native engine fails on x86/emulator.
     }
 
     /**

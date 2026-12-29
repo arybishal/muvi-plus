@@ -122,6 +122,21 @@ fun clampGlassIntensity(v: Float): Float =
 fun shouldUseRealBlur(sdkInt: Int, enabled: Boolean, hasBackdrop: Boolean): Boolean =
     enabled && hasBackdrop && sdkInt >= GlassTokens.MinBlurApi
 
+/** Emulator/x86 GPU stacks (LDPlayer etc.) can native-crash on recorded-layer
+ *  blur + AGSL lens even when the Java calls succeed. Tint fallback there;
+ *  phones (arm) keep exact Liquid Glass v3. */
+fun isEmulatorOrX86(): Boolean = runCatching {
+    val fp = (android.os.Build.FINGERPRINT ?: "").lowercase()
+    val model = (android.os.Build.MODEL ?: "").lowercase()
+    val product = (android.os.Build.PRODUCT ?: "").lowercase()
+    val hardware = (android.os.Build.HARDWARE ?: "").lowercase()
+    android.os.Build.SUPPORTED_ABIS.any { it.contains("x86") } ||
+        fp.contains("generic") || fp.contains("unknown") || fp.contains("emulator") ||
+        model.contains("emulator") || model.contains("android sdk") || model.contains("ldplayer") ||
+        product.contains("sdk") || product.contains("emulator") || product.contains("ldplayer") ||
+        hardware.contains("goldfish") || hardware.contains("ranchu") || hardware.contains("ldplayer")
+}.getOrDefault(false)
+
 fun shouldUseLens(sdkInt: Int, enabled: Boolean, hasBackdrop: Boolean): Boolean =
     shouldUseRealBlur(sdkInt, enabled, hasBackdrop) && sdkInt >= GlassTokens.MinLensApi
 
@@ -175,6 +190,7 @@ fun Modifier.recordGlassContent(backdrop: GlassBackdrop): Modifier =
         backdrop.contentPos = it.positionInRoot()
         backdrop.hasContentPos = true
     }.drawWithContent {
+        if (isEmulatorOrX86()) { drawContent(); return@drawWithContent }
         // Guarded (Samachar v1.9.0 lesson): any recording fault
         // falls back to plain content, never a launch crash.
         val ok = runCatching {
@@ -230,11 +246,11 @@ fun Modifier.glassSurface(
     var surfacePos by remember { mutableStateOf(Offset.Zero) }
     var hasSurfacePos by remember { mutableStateOf(false) }
     val lensShader = remember {
-        if (Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
+        if (!isEmulatorOrX86() && Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
             runCatching { RuntimeShader(LENS_SHADER) }.getOrNull()
         } else null
     }
-    val realBlur = shouldUseRealBlur(
+    val realBlur = !isEmulatorOrX86() && shouldUseRealBlur(
         Build.VERSION.SDK_INT, config.enabled, backdrop != null) &&
         backdrop!!.hasContentPos && hasSurfacePos
     val intensity = clampGlassIntensity(config.intensity)

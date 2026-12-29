@@ -47,7 +47,7 @@ class MuviApp : Application(), ImageLoaderFactory {
                     .build()
             }
             .respectCacheHeaders(false)
-            .allowHardware(true)
+            .allowHardware(!android.os.Build.SUPPORTED_ABIS.any { it.contains("x86") })
             .crossfade(150)
             .build()
     }

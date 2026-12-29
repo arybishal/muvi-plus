@@ -8,6 +8,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 private val Context.muviDataStore by preferencesDataStore("muvi_settings")
@@ -57,6 +58,8 @@ data class MuviUpdateState(
  * installs are simply ignored.
  */
 class MuviPreferences(private val context: Context) {
+    // Corrupt/old settings file must never crash launch: fall back to defaults.
+    private val safeData = context.muviDataStore.data.catch { emit(androidx.datastore.preferences.core.emptyPreferences()) }
     // Appearance / onboarding
     private val themeMode = stringPreferencesKey("theme_mode")
     private val dynamicColor = booleanPreferencesKey("dynamic_color")
@@ -81,16 +84,16 @@ class MuviPreferences(private val context: Context) {
 
     // ---- Appearance ----
     /** "system" / "light" / "dark" / "amoled"; defaults to "system" (follows the phone theme). */
-    val themeModeFlow: Flow<String> = context.muviDataStore.data.map { prefs ->
+    val themeModeFlow: Flow<String> = safeData.map { prefs ->
         prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_SYSTEM
     }
     val dynamicColorFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[dynamicColor] ?: false }
+        safeData.map { it[dynamicColor] ?: false }
     val reducedEffectsFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[reducedEffects] ?: false }
+        safeData.map { it[reducedEffects] ?: false }
     val onboardingDoneFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[onboardingDone] ?: false }
-    val appearanceFlow: Flow<AppearanceSettings> = context.muviDataStore.data.map { prefs ->
+        safeData.map { it[onboardingDone] ?: false }
+    val appearanceFlow: Flow<AppearanceSettings> = safeData.map { prefs ->
         AppearanceSettings(
             themeMode = prefs[themeMode]?.takeIf { it in THEME_MODES } ?: THEME_SYSTEM,
             dynamicColor = prefs[dynamicColor] ?: false,
@@ -117,21 +120,21 @@ class MuviPreferences(private val context: Context) {
 
     // ---- Playback ----
     val resumePlaybackFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[resumePlayback] ?: true }
+        safeData.map { it[resumePlayback] ?: true }
     val backgroundPlayFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[backgroundPlay] ?: false }
-    val doubleTapSeekSecondsFlow: Flow<Int> = context.muviDataStore.data.map { prefs ->
+        safeData.map { it[backgroundPlay] ?: false }
+    val doubleTapSeekSecondsFlow: Flow<Int> = safeData.map { prefs ->
         (prefs[doubleTapSeekSeconds] ?: DEFAULT_DOUBLE_TAP_SEEK_SECONDS)
             .takeIf { it in DOUBLE_TAP_SEEK_OPTIONS }
             ?: DEFAULT_DOUBLE_TAP_SEEK_SECONDS
     }
     val rememberSpeedAspectFlow: Flow<Boolean> =
-        context.muviDataStore.data.map { it[rememberSpeedAspect] ?: true }
+        safeData.map { it[rememberSpeedAspect] ?: true }
     /** "small" / "medium" / "large"; defaults to "medium". */
-    val subtitleSizeFlow: Flow<String> = context.muviDataStore.data.map { prefs ->
+    val subtitleSizeFlow: Flow<String> = safeData.map { prefs ->
         prefs[subtitleSize]?.takeIf { it in SUBTITLE_SIZES } ?: SUBTITLE_MEDIUM
     }
-    val playbackSettingsFlow: Flow<PlaybackSettings> = context.muviDataStore.data.map { prefs ->
+    val playbackSettingsFlow: Flow<PlaybackSettings> = safeData.map { prefs ->
         PlaybackSettings(
             resumePlayback = prefs[resumePlayback] ?: true,
             backgroundPlay = prefs[backgroundPlay] ?: false,
@@ -169,7 +172,7 @@ class MuviPreferences(private val context: Context) {
     }
 
     // ---- App update ----
-    val updateStateFlow: Flow<MuviUpdateState> = context.muviDataStore.data.map { prefs ->
+    val updateStateFlow: Flow<MuviUpdateState> = safeData.map { prefs ->
         MuviUpdateState(
             lastCheckEpochMs = prefs[updateLastCheck] ?: 0L,
             availableVersion = prefs[updateAvailableVersion],
