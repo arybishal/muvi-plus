@@ -123,6 +123,9 @@ import com.muvi.designsystem.components.MuviMediaThumbnail
 import com.muvi.designsystem.components.MuviPermissionBanner
 import com.muvi.designsystem.components.MuviSearchBar
 import com.muvi.designsystem.components.MuviSurfaceCard
+import com.muvi.designsystem.components.muviPressScale
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.LocalIndication
 import com.muvi.designsystem.components.rememberDerivedBackground
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.designsystem.theme.MuviRadius
@@ -691,9 +694,8 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     }
                 }
 
-                // Home (All): hero + Continue Watching first, then the
-                // List/Grid/Compact switch sticky below them; only the
-                // library section under it changes with the mode.
+                // Home (All): hero, then List/Grid/Compact switch directly below it
+                // (sticky); ALL videos below render in the chosen mode. No shelves.
                 isBrowsingAll -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
@@ -707,13 +709,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                                 onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
                                 onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
                         }
-                        item(key = "continue-shelf", contentType = "shelves") {
-                            CinemaShelves(shelves.first, shelves.second, shelves.third,
-                                selectedIds, selectionMode,
-                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) },
-                                showRest = false)
-                        }
                     }
                     stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
                         ViewModeToggle(
@@ -721,15 +716,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                             inFolder = false,
                             onSelect = selectViewMode
                         )
-                    }
-                    if (hero != null) {
-                        item(key = "cinema-shelves", contentType = "shelves") {
-                            CinemaShelves(shelves.first, shelves.second, shelves.third,
-                                selectedIds, selectionMode,
-                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) },
-                                showContinue = false)
-                        }
                     }
                     item(key = "all-videos-header", contentType = "header") {
                         Text(
@@ -902,12 +888,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                         }
                     }
                     if (isBrowsingAll && hero != null) {
-                        item(key = "cinema-shelves", contentType = "shelves") {
-                            CinemaShelves(shelves.first, shelves.second, shelves.third,
-                                selectedIds, selectionMode,
-                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
-                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) })
-                        }
                         item {
                             Text(
                                 text = "All videos · ${filtered.size}",
@@ -1605,11 +1585,13 @@ private fun VideoShelfCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .width(176.dp)
+            .muviPressScale(interaction)
             .clip(RoundedCornerShape(MuviRadius.md))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick, onLongClick = onLongClick)
     ) {
         Box {
             VideoThumbnailBox(
@@ -1739,11 +1721,13 @@ private fun VideoListItem(
     onShare: () -> Unit
 ) {
     val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
+    val interaction = remember { MutableInteractionSource() }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
+            .muviPressScale(interaction)
             .clip(RoundedCornerShape(18.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick, onLongClick = onLongClick),
         corner = 18.dp,
         borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
         padding = 12.dp
@@ -1813,11 +1797,13 @@ private fun VideoPosterCard(
     onShare: () -> Unit
 ) {
     val clean = remember(video.title) { parseCleanTitle(video.title, video.folder) }
+    val interaction = remember { MutableInteractionSource() }
     MuviSurfaceCard(
         modifier = Modifier
             .fillMaxWidth()
+            .muviPressScale(interaction)
             .clip(RoundedCornerShape(18.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            .combinedClickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick, onLongClick = onLongClick),
         corner = 18.dp,
         borderColor = if (selected) MuviColors.Accent else MuviColors.BorderSubtle,
         padding = 9.dp
@@ -1902,14 +1888,16 @@ private fun VideoCompactRow(
         bottomStart = if (last) 18.dp else 0.dp,
         bottomEnd = if (last) 18.dp else 0.dp,
     )
+    val interaction = remember { MutableInteractionSource() }
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .muviPressScale(interaction)
             .clip(shape)
             .background(
                 if (selected) MuviColors.AccentContainer else MuviColors.Surface
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(interactionSource = interaction, indication = LocalIndication.current, onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2065,7 +2053,7 @@ private fun VideoThumbnailBox(
                 ) {
                     Text(
                         text = formatDuration(video.durationMs),
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                         color = Color.White
                     )
                 }
@@ -2130,7 +2118,7 @@ private fun ViewModeToggle(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(MuviColors.Canvas.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
+            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MuviColors.Canvas.copy(alpha = 0.88f), MuviColors.Canvas.copy(alpha = 0.72f), MuviColors.Canvas.copy(alpha = 0f))), RoundedCornerShape(16.dp))
             .padding(vertical = MuviSpacing.xs)
     ) {
         MuviGlassSegmented(

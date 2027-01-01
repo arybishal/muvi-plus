@@ -420,7 +420,7 @@ fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
     val offset by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (checked) 20.dp else 0.dp,
         animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.75f, stiffness = 600f), label = "glassSwitch")
+            dampingRatio = 1f, stiffness = 600f), label = "glassSwitch")
     var dragX by remember { mutableStateOf<Float?>(null) }
     Box(
         Modifier.size(width = 51.dp, height = 48.dp)

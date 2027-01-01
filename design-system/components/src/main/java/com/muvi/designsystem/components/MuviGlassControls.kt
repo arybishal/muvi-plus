@@ -250,8 +250,8 @@ fun MuviGlassChip(
         label = "glassChipContent",
     )
     val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.93f else 1f,
-        animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
+        targetValue = if (pressed && !reduced) 0.97f else 1f,
+        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
         label = "glassChipPress",
     )
     Box(

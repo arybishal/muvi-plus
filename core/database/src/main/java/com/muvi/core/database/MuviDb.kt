@@ -461,6 +461,15 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 10) 
     // ---- Saved network servers (SMB, FTP, FTPS, SFTP) ----
 
     suspend fun networkServers(): List<com.muvi.core.model.NetworkServer> = withContext(Dispatchers.IO) {
+        // One-time migration: any legacy plaintext password is re-saved encrypted.
+        runCatching {
+            readableDatabase.rawQuery("SELECT id,password FROM network_servers WHERE password IS NOT NULL AND password<>'' AND password NOT LIKE 'enc:v1:%'", null).use { c ->
+                while (c.moveToNext()) {
+                    writableDatabase.execSQL("UPDATE network_servers SET password=? WHERE id=?",
+                        arrayOf(SecretCipher.encrypt(c.getString(1) ?: ""), c.getString(0)))
+                }
+            }
+        }
         readableDatabase.rawQuery(
             "SELECT id,name,protocol,host,port,username,password,anonymous,created_at FROM network_servers ORDER BY created_at DESC",
             null
@@ -471,7 +480,7 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 10) 
                         id = c.getString(0), name = c.getString(1),
                         protocol = com.muvi.core.model.NetworkProtocol.valueOf(c.getString(2)),
                         host = c.getString(3), port = c.getInt(4),
-                        username = c.getString(5) ?: "", password = c.getString(6) ?: "",
+                        username = c.getString(5) ?: "", password = SecretCipher.decrypt(c.getString(6) ?: ""),
                         anonymous = c.getInt(7) == 1, createdAt = c.getLong(8)
                     )
                 )
@@ -483,7 +492,7 @@ class MuviDb(context: Context) : SQLiteOpenHelper(context, "muvi.db", null, 10) 
         writableDatabase.insertWithOnConflict("network_servers", null, ContentValues().apply {
             put("id", server.id); put("name", server.name); put("protocol", server.protocol.name)
             put("host", server.host); put("port", server.port); put("username", server.username)
-            put("password", server.password); put("anonymous", if (server.anonymous) 1 else 0)
+            put("password", SecretCipher.encrypt(server.password)); put("anonymous", if (server.anonymous) 1 else 0)
             put("created_at", server.createdAt)
         }, SQLiteDatabase.CONFLICT_REPLACE)
     }

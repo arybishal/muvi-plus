@@ -281,7 +281,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
     val indicatorFraction by androidx.compose.animation.core.animateFloatAsState(
         targetValue = targetFraction,
         animationSpec = if (reduced) tween(0)
-        else spring(dampingRatio = 0.8f, stiffness = 500f),
+        else spring(dampingRatio = 1f, stiffness = 500f),
         label = "dockIndicator",
     )
     val previewIndex = tabIndexForFraction(targetFraction, entries.size)
@@ -329,7 +329,7 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                     val selected = index == previewIndex
                     val weight by androidx.compose.animation.core.animateFloatAsState(
                         targetValue = if (selected) 1.55f else 1f,
-                        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.72f, stiffness = 420f),
+                        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 1f, stiffness = 420f),
                         label = "dockWeight",
                     )
                     Row(

@@ -21,8 +21,8 @@ android {
         applicationId = "com.muvi.player"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.0.28"
+        versionCode = 36
+        versionName = "1.0.29"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -60,6 +60,10 @@ android {
     }
 
     buildFeatures { compose = true; buildConfig = true }
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+        unitTests.all { it.maxParallelForks = 1; it.forkEvery = 0 }
+    }
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
         // yt-dlp/ffmpeg ship as native executables that are unpacked and run at runtime.

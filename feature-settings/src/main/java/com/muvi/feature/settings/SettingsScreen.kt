@@ -165,6 +165,7 @@ fun SettingsScreen(
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showClearCacheConfirm by remember { mutableStateOf(false) }
     var showLicenses by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     var storageRefreshTick by remember { mutableIntStateOf(0) }
 
     val effectiveDownloadsDir = downloadsDir
@@ -478,12 +479,23 @@ fun SettingsScreen(
                     subtitle = "Version $currentVersion · Download it. Watch it. Yours.",
                 )
                 MuviDivider()
-                InfoRow(
+                NavRow(
                     icon = Icons.Outlined.PrivacyTip,
-                    title = "Privacy",
-                    subtitle = "Local-first. No accounts, no tracking; your " +
-                        "downloads and library stay on this device.",
+                    title = "Privacy policy",
+                    subtitle = "Local-first. No accounts, no tracking.",
+                    onClick = { showPrivacy = !showPrivacy },
                 )
+                if (showPrivacy) {
+                    Text(
+                        PRIVACY_POLICY_TEXT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MuviColors.TextSecondary,
+                        modifier = Modifier.padding(
+                            horizontal = MuviSpacing.md,
+                            vertical = 10.dp,
+                        ),
+                    )
+                }
                 MuviDivider()
                 NavRow(
                     icon = Icons.Outlined.Description,
@@ -629,6 +641,22 @@ private val SUBTITLE_OPTIONS = listOf(
     MuviPreferences.SUBTITLE_MEDIUM to "Medium",
     MuviPreferences.SUBTITLE_LARGE to "Large",
 )
+
+private val PRIVACY_POLICY_TEXT = """
+MUVI Plus privacy policy (in-app, v1.0.29)
+
+Local-first: MUVI Plus has no accounts and no analytics or advertising SDKs. Your library, playlists, watch progress, settings and download history are stored only on this device.
+
+Network use: the app connects to the internet only for features you start — downloading media from links you paste, checking GitHub for app updates, searching subtitles online (opens your browser), and connecting to LAN servers (SMB/FTP/SFTP/DLNA) you add. Cleartext HTTP is scoped to local-network hosts; internet traffic uses HTTPS.
+
+Saved server passwords are encrypted with an Android Keystore-backed key and are excluded from cloud backup and device transfer, together with the app database and settings.
+
+Permissions are requested in context (media, notifications, install updates) and can be denied or revoked in Android settings; the related feature then simply stays off.
+
+Deleting the app deletes its local data. Downloaded files in shared storage remain until you delete them.
+
+Contact: mail@bishalaryal.com.np
+""".trimIndent()
 
 private const val LICENSES_TEXT =
     "MUVI Plus is built with open-source components:\n\n" +

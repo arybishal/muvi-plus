@@ -89,6 +89,14 @@ object MuviMotion {
     const val pressMs = 120
     const val standardMs = 200
     const val maxMs = 250
+    const val enterMs = 200
+    const val exitMs = 150
+    // emil/apple: press feedback is subtle, on pointer-down, no bounce.
+    const val pressScale = 0.97f
+    // Bounce is only for momentum/flick release, never plain taps.
+    const val tapDamping = 1f
+    const val flickDamping = 0.85f
+    const val springStiffness = 420f
 }
 
 object MuviRadius {

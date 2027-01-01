@@ -33,6 +33,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -901,8 +902,8 @@ fun VideoPlayerScreen(
         AnimatedVisibility(
             visible = controlsVisible && !isLocked && !inPip &&
                 sheet == PlayerSheet.NONE && !controller.loadFailed,
-            enter = fadeIn(),
-            exit = fadeOut()
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(150))
         ) {
             PlayerOverlay(
                 controller = controller,
@@ -979,8 +980,8 @@ fun VideoPlayerScreen(
         // Lock mode: nothing but the unlock pill.
         AnimatedVisibility(
             visible = isLocked && unlockPillVisible && !inPip,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(150)),
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             Row(
@@ -1012,8 +1013,8 @@ fun VideoPlayerScreen(
         // HUD capsule (double-tap seek, zoom, aspect, 2x hold).
         AnimatedVisibility(
             visible = hudText != null && !inPip,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(150)),
             modifier = Modifier
                 .align(Alignment.Center)
                 .offset(x = (hudSide * 96).dp)
@@ -1102,8 +1103,8 @@ fun VideoPlayerScreen(
         // Brightness / volume side HUD.
         AnimatedVisibility(
             visible = gestureLabel != null && !inPip,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(animationSpec = tween(200)),
+            exit = fadeOut(animationSpec = tween(150)),
             modifier = Modifier
                 .align(
                     if (gestureIsBrightness) Alignment.CenterStart else Alignment.CenterEnd
@@ -1584,8 +1585,8 @@ private fun PlayerOverlay(
             // while the video plays (not buried in the More sheet).
             AnimatedVisibility(
                 visible = aspectOverlayVisible,
-                enter = fadeIn(),
-                exit = fadeOut()
+                enter = fadeIn(animationSpec = tween(200)),
+                exit = fadeOut(animationSpec = tween(150))
             ) {
                 Box(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
