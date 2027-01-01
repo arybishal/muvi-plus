@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -530,6 +531,38 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
     val compactState = remember(filter, selectedFolder) { LazyListState() }
     val gridState = remember(filter, selectedFolder) { LazyGridState() }
     val folderListState = rememberLazyListState()
+    // Single view-mode switch (v1.0.28): lives below Continue Watching on
+    // Home (sticky while scrolling the library below it), never duplicated
+    // at the top. Choice persists globally / per folder as before.
+    val selectViewMode: (VideoViewMode) -> Unit = { mode ->
+        if (mode != viewMode) {
+            // Home All is one column: switching only re-renders the library
+            // section below the toggle, scroll spot stays put. Other tabs
+            // keep their per-view scroll index.
+            if (!isBrowsingAll) {
+                val index = when (viewMode) {
+                    VideoViewMode.GRID -> gridState.firstVisibleItemIndex
+                    VideoViewMode.COMPACT -> compactState.firstVisibleItemIndex
+                    VideoViewMode.LIST -> listState.firstVisibleItemIndex
+                }
+                scope.launch {
+                    runCatching {
+                        when (mode) {
+                            VideoViewMode.GRID -> gridState.scrollToItem(index)
+                            VideoViewMode.COMPACT -> compactState.scrollToItem(index)
+                            VideoViewMode.LIST -> listState.scrollToItem(index)
+                        }
+                    }
+                }
+            }
+            viewMode = mode
+        }
+        if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
+            ViewPreferences.saveForFolder(context, selectedFolder.orEmpty(), mode.name)
+        } else {
+            ViewPreferences.saveGlobal(context, mode.name)
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -589,44 +622,14 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 onClearFolder = { selectedFolder = null }
             )
 
-            if (isListFilter && !(filter == VideoFilter.FOLDERS && selectedFolder == null)) {
-                if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
-                    Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
-                        FolderBar(
-                            folder = selectedFolder.orEmpty(),
-                            videos = filtered,
-                            onBack = { selectedFolder = null }
-                        )
-                    }
+            if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
+                Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
+                    FolderBar(
+                        folder = selectedFolder.orEmpty(),
+                        videos = filtered,
+                        onBack = { selectedFolder = null }
+                    )
                 }
-                ViewModeToggle(
-                    mode = viewMode,
-                    inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
-                    onSelect = { mode ->
-                        if (mode != viewMode) {
-                            val index = when (viewMode) {
-                                VideoViewMode.GRID -> gridState.firstVisibleItemIndex
-                                VideoViewMode.COMPACT -> compactState.firstVisibleItemIndex
-                                VideoViewMode.LIST -> listState.firstVisibleItemIndex
-                            }
-                            viewMode = mode
-                            scope.launch {
-                                runCatching {
-                                    when (mode) {
-                                        VideoViewMode.GRID -> gridState.scrollToItem(index)
-                                        VideoViewMode.COMPACT -> compactState.scrollToItem(index)
-                                        VideoViewMode.LIST -> listState.scrollToItem(index)
-                                    }
-                                }
-                            }
-                        }
-                        if (filter == VideoFilter.FOLDERS && selectedFolder != null) {
-                            ViewPreferences.saveForFolder(context, selectedFolder.orEmpty(), mode.name)
-                        } else {
-                            ViewPreferences.saveGlobal(context, mode.name)
-                        }
-                    }
-                )
             }
 
             if (filter == VideoFilter.PLAYLISTS) {
@@ -688,6 +691,116 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     }
                 }
 
+                // Home (All): hero + Continue Watching first, then the
+                // List/Grid/Compact switch sticky below them; only the
+                // library section under it changes with the mode.
+                isBrowsingAll -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
+                    verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
+                ) {
+                    if (hero != null) {
+                        item(key = "continue-hero", contentType = "hero") {
+                            HeroCard(video = hero, selected = hero.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onPlay = { if (selectionMode) toggleSelection(hero.id) else onPlay(hero.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
+                        }
+                        item(key = "continue-shelf", contentType = "shelves") {
+                            CinemaShelves(shelves.first, shelves.second, shelves.third,
+                                selectedIds, selectionMode,
+                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) },
+                                showRest = false)
+                        }
+                    }
+                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
+                        ViewModeToggle(
+                            mode = viewMode,
+                            inFolder = false,
+                            onSelect = selectViewMode
+                        )
+                    }
+                    if (hero != null) {
+                        item(key = "cinema-shelves", contentType = "shelves") {
+                            CinemaShelves(shelves.first, shelves.second, shelves.third,
+                                selectedIds, selectionMode,
+                                onVideoClick = { if (selectionMode) toggleSelection(it.id) else onPlay(it.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(it.id) else enterSelection(it.id) },
+                                showContinue = false)
+                        }
+                    }
+                    item(key = "all-videos-header", contentType = "header") {
+                        Text(
+                            text = "All videos · ${filtered.size}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MuviColors.TextPrimary,
+                            modifier = Modifier.padding(top = MuviSpacing.sm)
+                        )
+                    }
+                    when (viewMode) {
+                        VideoViewMode.GRID -> items(
+                            filtered.chunked(2),
+                            key = { row -> row.joinToString("-") { it.id } },
+                            contentType = { "video-row" }
+                        ) { row ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                row.forEach { video ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        VideoPosterCard(
+                                            video = video,
+                                            selected = video.id in selectedIds,
+                                            selectionMode = selectionMode,
+                                            onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                                            onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                                            onDetails = { detailsFor = video },
+                                            onRename = { renaming = video },
+                                            onDelete = { deleting = listOf(video) },
+                                            onShare = { shareVideos(listOf(video)) }
+                                        )
+                                    }
+                                }
+                                if (row.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                        VideoViewMode.COMPACT -> itemsIndexed(
+                            filtered, key = { _, it -> it.id }, contentType = { _, _ -> "video" }
+                        ) { index, video ->
+                            VideoCompactRow(
+                                video = video,
+                                selected = video.id in selectedIds,
+                                selectionMode = selectionMode,
+                                first = index == 0,
+                                last = index == filtered.lastIndex,
+                                onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                                onLongClick = {
+                                    if (selectionMode) toggleSelection(video.id) else detailsFor = video
+                                }
+                            )
+                        }
+                        VideoViewMode.LIST -> items(
+                            filtered, key = { it.id }, contentType = { "video" }
+                        ) { video ->
+                            VideoListItem(
+                                video = video,
+                                selected = video.id in selectedIds,
+                                selectionMode = selectionMode,
+                                onClick = { if (selectionMode) toggleSelection(video.id) else onPlay(video.id) },
+                                onLongClick = { if (selectionMode) toggleSelection(video.id) else enterSelection(video.id) },
+                                onDetails = { detailsFor = video },
+                                onRename = { renaming = video },
+                                onDelete = { deleting = listOf(video) },
+                                onShare = { shareVideos(listOf(video)) }
+                            )
+                        }
+                    }
+                    item { Spacer(Modifier.height(listBottomSpace)) }
+                }
+
                 viewMode == VideoViewMode.GRID -> LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(2),
@@ -696,8 +809,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    // Grid shows immediately below segmented; hero/shelves
-                    // live in List (cinema) only, never bury the grid.
+                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
+                        ViewModeToggle(
+                            mode = viewMode,
+                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
+                            onSelect = selectViewMode
+                        )
+                    }
                     if (isBrowsingAll) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             Text("All videos · ${filtered.size}",
@@ -729,6 +847,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
+                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
+                        ViewModeToggle(
+                            mode = viewMode,
+                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
+                            onSelect = selectViewMode
+                        )
+                    }
                     if (isBrowsingAll) {
                         item {
                             Text("All videos · ${filtered.size}",
@@ -761,6 +886,13 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
                 ) {
+                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
+                        ViewModeToggle(
+                            mode = viewMode,
+                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
+                            onSelect = selectViewMode
+                        )
+                    }
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
                             HeroCard(video = hero, selected = hero.id in selectedIds,
@@ -1273,21 +1405,23 @@ private fun CinemaShelves(
     selectionMode: Boolean,
     onVideoClick: (VideoItem) -> Unit,
     onLongClick: (VideoItem) -> Unit,
+    showContinue: Boolean = true,
+    showRest: Boolean = true,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)) {
-        if (continueWatching.isNotEmpty()) {
+        if (showContinue && continueWatching.isNotEmpty()) {
             ShelfTitle("Continue Watching")
             ShelfRow(continueWatching, "cw", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
-        if (trendingNow.isNotEmpty()) {
+        if (showRest && trendingNow.isNotEmpty()) {
             ShelfTitle("Trending Now")
             ShelfRow(trendingNow, "trend", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
-        if (recentlyAdded.isNotEmpty()) {
+        if (showRest && recentlyAdded.isNotEmpty()) {
             ShelfTitle("Recently added")
             ShelfRow(recentlyAdded, "shelf", selectedIds, selectionMode, onVideoClick, onLongClick)
         }
-        MuviSurfaceCard(modifier = Modifier.fillMaxWidth(), corner = 18.dp, padding = 16.dp) {
+        if (showRest) MuviSurfaceCard(modifier = Modifier.fillMaxWidth(), corner = 18.dp, padding = 16.dp) {
             Text(
                 text = "Streaming",
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
@@ -1704,6 +1838,9 @@ private fun VideoPosterCard(
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.Top) {
             Column(modifier = Modifier.weight(1f)) {
+                // Reserve two title lines + one details line so long/short
+                // titles and missing metadata never change card height
+                // (grid rows stay aligned, no layout shift).
                 Text(
                     text = clean.title,
                     style = MaterialTheme.typography.titleSmall.copy(
@@ -1711,21 +1848,21 @@ private fun VideoPosterCard(
                     ),
                     color = MuviColors.TextPrimary,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.heightIn(min = 40.dp)
                 )
                 val details = clean.detailsLine(
                     video.sizeBytes.takeIf { it > 0L }?.let { formatSize(it) }
                 )
-                if (details.isNotBlank()) {
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        text = details,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = MuviColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = details.ifBlank { "Video" },
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                    color = MuviColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.heightIn(min = 16.dp)
+                )
                 if (isInProgress(video)) {
                     Spacer(Modifier.height(5.dp))
                     VideoInfoPill(
@@ -1993,8 +2130,8 @@ private fun ViewModeToggle(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = MuviSpacing.md)
-            .padding(bottom = MuviSpacing.sm)
+            .background(MuviColors.Canvas.copy(alpha = 0.94f), RoundedCornerShape(16.dp))
+            .padding(vertical = MuviSpacing.xs)
     ) {
         MuviGlassSegmented(
             options = VideoViewMode.entries.map { it.label },

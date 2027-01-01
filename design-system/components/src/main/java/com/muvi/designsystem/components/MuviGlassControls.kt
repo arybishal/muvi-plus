@@ -94,6 +94,8 @@ fun MuviGlassSegmented(
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     var dragIndex by remember { mutableStateOf(-1) }
     var dragPx by remember { mutableFloatStateOf(0f) }
+    var dragStartX by remember { mutableFloatStateOf(0f) }
+    var dragStartPillPx by remember { mutableFloatStateOf(0f) }
     val haptics = LocalHapticFeedback.current
     BoxWithConstraints(
         modifier = modifier
@@ -110,7 +112,7 @@ fun MuviGlassSegmented(
                 RoundedCornerShape(14.dp),
             )
             .padding(4.dp)
-            .height(38.dp)
+            .height(40.dp)
             .pointerInput(options) {
                 val segPx = size.width.toFloat() / options.size.coerceAtLeast(1)
                 detectTapGestures { offset ->
@@ -121,15 +123,18 @@ fun MuviGlassSegmented(
                 val segPx = size.width.toFloat() / options.size.coerceAtLeast(1)
                 detectHorizontalDragGestures(
                     onDragStart = { offset ->
-                        dragPx = (offset.x - segPx / 2f)
-                            .coerceIn(0f, size.width - segPx)
-                        dragIndex = ((offset.x / segPx).toInt()).coerceIn(0, options.size - 1)
+                        // Respect the grab point: pill follows the finger
+                        // delta 1:1 from where it was, never snaps centre.
+                        dragStartX = offset.x
+                        dragStartPillPx = segPx * selectedIndex.coerceIn(0, options.size - 1)
+                        dragPx = dragStartPillPx
+                        dragIndex = selectedIndex.coerceIn(0, options.size - 1)
                     },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
-                        dragPx = (change.position.x - segPx / 2f)
+                        dragPx = (dragStartPillPx + (change.position.x - dragStartX))
                             .coerceIn(0f, size.width - segPx)
-                        val idx = ((change.position.x / segPx).toInt())
+                        val idx = (((dragPx + segPx / 2f) / segPx).toInt())
                             .coerceIn(0, options.size - 1)
                         if (idx != dragIndex) {
                             dragIndex = idx
@@ -147,13 +152,17 @@ fun MuviGlassSegmented(
         val count = options.size.coerceAtLeast(1)
         val segmentWidth = maxWidth / count
         val density = LocalDensity.current
-        val pillOffset by animateDpAsState(
-            targetValue = if (dragIndex >= 0) with(density) { dragPx.toDp() }
-            else segmentWidth * selectedIndex.coerceIn(0, count - 1),
+        val settledOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex.coerceIn(0, count - 1),
+            // Tap/release: critically damped, no bounce (bounce is only
+            // for momentum gestures); interruptible from current value.
             animationSpec = if (reduced) tween(0)
-            else spring(dampingRatio = 0.68f, stiffness = 360f),
+            else spring(dampingRatio = 1f, stiffness = 420f),
             label = "glassSegmentPill",
         )
+        // While the finger is down the pill IS the finger: direct offset,
+        // no spring/transition trailing behind the drag.
+        val pillOffset = if (dragIndex >= 0) with(density) { dragPx.toDp() } else settledOffset
         // Sliding selected glass pill.
         Box(
             modifier = Modifier
