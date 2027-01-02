@@ -853,14 +853,14 @@ fun VideoScreen(backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null, 
             }
         }
 
-        // Floating glass masthead (TechKura exact: 14dp/6dp margin,
-        // 26dp radius, glassSurface sibling over recorded content).
+        // Compact plain header (no giant glass container): logo +
+        // full wordmark + small plain icons, chips row below it.
+        // Glass stays on chips/cards/dock (TechKura exact tokens).
         Column(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
                 .onSizeChanged { mastheadHeightPx = it.height }
-                .padding(horizontal = 14.dp, vertical = 6.dp)
-                .glassSurface(backdrop, RoundedCornerShape(26.dp))
-                .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+                .background(MuviColors.Canvas)
+                .padding(top = 4.dp)
         ) {
             if (selectionMode && isListFilter) {
                 SelectionHeader(
@@ -1163,15 +1163,15 @@ private fun VideoHeader(
             .padding(start = MuviSpacing.sm, end = 0.dp, top = MuviSpacing.xs, bottom = MuviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MuviLogo(size = 40.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
+        MuviLogo(size = 36.dp)
+        Spacer(Modifier.width(8.dp))
+        Column(modifier = Modifier.width(78.dp)) {
             Text(
                 text = androidx.compose.ui.text.buildAnnotatedString {
                     append("MUV")
                     withStyle(androidx.compose.ui.text.SpanStyle(color = MuviColors.Accent)) { append("I") }
                 },
-                style = MaterialTheme.typography.headlineMedium.copy(
+                style = MaterialTheme.typography.headlineSmall.copy(
                     fontWeight = FontWeight.Black,
                     fontStyle = androidx.compose.ui.text.font.FontStyle.Italic,
                     letterSpacing = 1.sp,
@@ -1188,17 +1188,18 @@ private fun VideoHeader(
                 overflow = TextOverflow.Ellipsis
             )
         }
+        Spacer(Modifier.weight(1f))
         // Plain Google Material icons, no circles. View icon cycles
         // List -> Grid -> Compact; icon shows the current mode.
-        IconButton(onClick = { if (!refreshing) onRefresh() }, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Filled.Refresh, "Refresh library and folders", tint = MuviColors.TextPrimary)
+        IconButton(onClick = { if (!refreshing) onRefresh() }, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.Filled.Refresh, "Refresh library and folders", tint = MuviColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
         if (showSelect) {
-            IconButton(onClick = onSelect, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Outlined.Checklist, "Select videos", tint = MuviColors.TextPrimary)
+            IconButton(onClick = onSelect, modifier = Modifier.size(38.dp)) {
+                Icon(Icons.Outlined.Checklist, "Select videos", tint = MuviColors.TextPrimary, modifier = Modifier.size(20.dp))
             }
         }
-        IconButton(onClick = onCycleView, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = onCycleView, modifier = Modifier.size(38.dp)) {
             Icon(
                 when (viewMode) {
                     VideoViewMode.LIST -> Icons.AutoMirrored.Outlined.ViewList
@@ -1207,14 +1208,15 @@ private fun VideoHeader(
                 },
                 "View: ${viewMode.label}. Tap for next view",
                 tint = MuviColors.Accent,
+                modifier = Modifier.size(20.dp),
             )
         }
-        IconButton(onClick = onOpenSort, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.AutoMirrored.Outlined.Sort, "Sort videos: ${sort.label}", tint = MuviColors.TextPrimary)
+        IconButton(onClick = onOpenSort, modifier = Modifier.size(38.dp)) {
+            Icon(Icons.AutoMirrored.Outlined.Sort, "Sort videos: ${sort.label}", tint = MuviColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
-        IconButton(onClick = onToggleSearch, modifier = Modifier.size(44.dp)) {
+        IconButton(onClick = onToggleSearch, modifier = Modifier.size(38.dp)) {
             Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-                "Search videos", tint = MuviColors.TextPrimary)
+                "Search videos", tint = MuviColors.TextPrimary, modifier = Modifier.size(20.dp))
         }
     }
 }
@@ -1529,7 +1531,7 @@ private fun HeroCard(video: VideoItem, selected: Boolean, selectionMode: Boolean
             Spacer(Modifier.height(8.dp))
             Text(
                 text = parseCleanTitle(video.title, video.folder).title,
-                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
                 color = Color.White,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis

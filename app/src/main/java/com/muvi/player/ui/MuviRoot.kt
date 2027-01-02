@@ -396,12 +396,10 @@ private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (Mu
                                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                             modifier = Modifier.size(22.dp),
                         )
-                        Text(
+                        if (selected) Text(
                             text = dest.label, fontSize = 11.sp, maxLines = 1, softWrap = false,
-                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold
-                                else androidx.compose.ui.text.font.FontWeight.Medium,
-                            color = if (selected) MaterialTheme.colorScheme.primary
-                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }
