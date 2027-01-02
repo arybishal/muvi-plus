@@ -106,4 +106,12 @@ class AppUpdateTest {
         )
         assertNull(AppUpdate.pickApkAsset(emptyList(), listOf("arm64-v8a")))
     }
+
+    @Test
+    fun `minimal feature lines one line no heading`() {
+        val lines = AppUpdate.minimalFeatureLines(
+            "# MUVI Plus v1.0.30\nInstalls over v1.0.29.\nKey features:\n" +
+            "- **View icon cycle** — long explanation here.\n- Plain header icons")
+        assertEquals(listOf("View icon cycle", "Plain header icons"), lines)
+    }
 }

@@ -58,6 +58,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -74,6 +77,8 @@ import com.muvi.designsystem.backdrop.MuviBackdrop
 import com.muvi.designsystem.backdrop.muviGlassSurface
 import com.muvi.designsystem.backdrop.muviRecordBackdrop
 import com.muvi.designsystem.backdrop.GlassConfig
+import com.muvi.designsystem.backdrop.GlassPerf
+import com.muvi.designsystem.backdrop.GlassTokens
 import com.muvi.designsystem.backdrop.LocalGlassConfig
 import com.muvi.designsystem.backdrop.glassSurface
 import com.muvi.designsystem.backdrop.rememberMuviBackdrop
@@ -124,6 +129,17 @@ fun MuviRoot(
     // layer; the dock is a sibling above it. Player route is never
     // recorded (no real refraction over playing video, tint only).
     val backdrop = rememberMuviBackdrop()
+    // TechKura frame watchdog: slow glass frames degrade to tint.
+    LaunchedEffect(reduced) {
+        if (reduced) return@LaunchedEffect
+        var slow = 0; var last = 0L; var frames = 0
+        while (!GlassPerf.degraded && frames < 600) {
+            val now = androidx.compose.runtime.withFrameNanos { it }
+            if (last != 0L && now - last > 50_000_000L) slow++
+            last = now; frames++
+            if (frames > 120 && slow > 40) GlassPerf.degraded = true
+        }
+    }
 
     fun navigateTab(dest: MuviDestination) {
         navController.navigate(dest.route) {
@@ -268,114 +284,117 @@ fun MuviRoot(
     }
 }
 
-/** Exact LiquidGlassKit v3 tab pill (FileSpace v0.3.0 verbatim values). */
+/** TechKura BottomNav physics exact: fixed equal slots, pill is the
+ *  finger 1:1 while dragging (no spring trailing, no weight/layout
+ *  animation, so no jitter or label overlap), flick velocity commits,
+ *  rubber-band past ends, spring settle only on tap/release. */
 @Composable
 private fun MuviDock(backdrop: MuviBackdrop, currentRoute: String, onSelect: (MuviDestination) -> Unit) {
     val reduced = LocalReducedEffects.current
     val haptics = LocalHapticFeedback.current
     val entries = MuviDestination.entries
-    val selectedIndex = entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val selIndex = entries.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
     var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val targetFraction = dragFraction
-        ?: ((selectedIndex + 0.5f) / entries.size)
-    val indicatorFraction by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = if (reduced) tween(0)
-        else spring(dampingRatio = 1f, stiffness = 500f),
+    var dockWidthPx by remember { mutableStateOf(1f) }
+    val animated by animateFloatAsState(
+        targetValue = selIndex.toFloat(),
+        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 0.75f, stiffness = 420f),
         label = "dockIndicator",
     )
-    val previewIndex = tabIndexForFraction(targetFraction, entries.size)
+    val indicator = dragFraction ?: animated
+    fun fractionAt(xPx: Float): Float {
+        val itemW = dockWidthPx / entries.size
+        val raw = xPx / itemW - 0.5f
+        val max = (entries.size - 1).toFloat()
+        return when {
+            raw < 0f -> raw * 0.35f
+            raw > max -> max + (raw - max) * 0.35f
+            else -> raw
+        }
+    }
     Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .navigationBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 18.dp)
+        modifier = Modifier.fillMaxWidth().navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 56.dp)
-                .glassSurface(backdrop, RoundedCornerShape(999.dp), surfaceAlpha = 0.45f, lensHeight = 28.dp, lensAmount = 42.dp)
-                .clip(RoundedCornerShape(999.dp))
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp)
+                .glassSurface(backdrop, RoundedCornerShape(999.dp))
+                .onSizeChanged { dockWidthPx = it.width.toFloat().coerceAtLeast(1f) }
                 .pointerInput(entries.size) {
+                    val tracker = VelocityTracker()
                     detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            dragFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                        onDragStart = {
+                            tracker.resetTracking()
+                            tracker.addPosition(System.nanoTime() / 1_000_000, it)
+                            dragFraction = fractionAt(it.x)
                         },
                         onHorizontalDrag = { change, _ ->
                             change.consume()
-                            val f = (change.position.x / size.width).coerceIn(0f, 1f)
-                            val before = tabIndexForFraction(
-                                dragFraction ?: f, entries.size)
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            val f = fractionAt(change.position.x)
+                            val before = dragFraction?.let { kotlin.math.round(it).toInt() }
                             dragFraction = f
-                            if (tabIndexForFraction(f, entries.size) != before) {
-                                haptics.performHapticFeedback(
-                                    HapticFeedbackType.TextHandleMove)
+                            if (before != null && kotlin.math.round(f).toInt() != before) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                         onDragEnd = {
-                            dragFraction?.let {
-                                onSelect(entries[tabIndexForFraction(it, entries.size)])
-                            }
+                            val velocity = runCatching { tracker.calculateVelocity().x }.getOrDefault(0f)
+                            val current = dragFraction ?: selIndex.toFloat()
+                            val target = when {
+                                velocity > 900f -> kotlin.math.floor(current).toInt() + 1
+                                velocity < -900f -> kotlin.math.ceil(current).toInt() - 1
+                                else -> kotlin.math.round(current).toInt()
+                            }.coerceIn(0, entries.size - 1)
                             dragFraction = null
+                            if (target != selIndex) {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(entries[target])
+                            }
                         },
                         onDragCancel = { dragFraction = null },
                     )
                 }
-                .padding(horizontal = 6.dp, vertical = 5.dp)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.CenterStart,
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            val itemW = maxWidth / entries.size
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            Box(
+                Modifier.graphicsLayer {
+                        translationX = with(density) { (itemW * indicator + 5.dp).toPx() }
+                    }
+                    .width(itemW - 10.dp).height(46.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = GlassTokens.SelectedAlpha), RoundedCornerShape(999.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 entries.forEachIndexed { index, dest ->
-                    val selected = index == previewIndex
-                    val weight by androidx.compose.animation.core.animateFloatAsState(
-                        targetValue = if (selected) 1.55f else 1f,
-                        animationSpec = if (reduced) tween(0) else spring(dampingRatio = 1f, stiffness = 420f),
-                        label = "dockWeight",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .weight(weight)
-                            .heightIn(min = 46.dp)
+                    val selected = (dragFraction?.let { kotlin.math.round(it).toInt() } ?: selIndex) == index
+                    Column(
+                        modifier = Modifier.weight(1f).heightIn(min = 52.dp)
                             .clip(RoundedCornerShape(999.dp))
-                            .background(
-                                if (selected) androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f),
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
-                                    )
-                                ) else androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color.Transparent)
-                                ),
-                                RoundedCornerShape(999.dp),
-                            )
-                            .then(
-                                if (selected) Modifier.border(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
-                                    RoundedCornerShape(999.dp),
-                                ) else Modifier
-                            )
                             .clickable { onSelect(dest) }
-                            .semantics { role = Role.Tab; contentDescription = dest.label },
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
+                            .semantics { role = Role.Tab; contentDescription = dest.label }
+                            .padding(vertical = 5.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
                     ) {
                         Icon(
                             imageVector = if (selected) dest.selectedIcon else dest.unselectedIcon,
                             contentDescription = null,
                             tint = if (selected) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                            modifier = Modifier.size(21.dp),
+                            modifier = Modifier.size(22.dp),
                         )
-                        if (selected) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = dest.label, fontSize = 13.5.sp,
-                                fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1, softWrap = false,
-                            )
-                        }
+                        Text(
+                            text = dest.label, fontSize = 11.sp, maxLines = 1, softWrap = false,
+                            fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.SemiBold
+                                else androidx.compose.ui.text.font.FontWeight.Medium,
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                        )
                     }
                 }
             }

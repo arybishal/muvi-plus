@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
 object MuviColors {
     val Canvas: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.background
     val CanvasRaised: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerLowest
-    val Surface: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface
+    val Surface: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f) // TechKura glass tint, system-wide
     val SurfaceElevated: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainerHigh
     val CanvasDeep: Color @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.surfaceContainer
 

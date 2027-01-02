@@ -189,6 +189,27 @@ object AppUpdate {
         context.startActivity(intent)
     }
 
+    /** Minimal popup lines: added features only, one line each, no heading. */
+    fun minimalFeatureLines(notes: String, max: Int = 6): List<String> =
+        notes.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() && !it.startsWith("#") }
+            .map { it.removePrefix("- ").removePrefix("* ")
+                .replace(Regex("^\\d+[.)]\\s*"), "") }
+            .filterNot {
+                val l = it.lowercase()
+                l.startsWith("installs over") || l.contains("key feature") ||
+                    l.startsWith("phones use") || l.startsWith("everything else")
+            }
+            .map { line ->
+                // Bold lead-in is the feature; drop the long explanation.
+                val bold = Regex("\\*\\*(.+?)\\*\\*").find(line)?.groupValues?.get(1)
+                (bold ?: line.substringBefore(" — ").substringBefore(" - "))
+                    .replace("**", "").replace("`", "").trim().trimEnd('.', ':')
+            }
+            .filter { it.length in 3..90 }
+            .distinct().take(max).toList()
+
     private fun parseAssets(json: JSONObject): List<ReleaseAsset> {
         val array = json.optJSONArray("assets") ?: return emptyList()
         return buildList {
@@ -341,16 +362,11 @@ fun UpdateAvailableDialog(
                         "(you have $currentVersion).",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (release.notes.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        release.notes,
-                        style = MaterialTheme.typography.bodySmall,
+                AppUpdate.minimalFeatureLines(release.notes).forEach { line ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(line, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 when (state) {
                     is UpdateState.Downloading -> {
@@ -507,16 +523,11 @@ fun UpdateAvailableDialog(
                     "MUVI Plus ${info.versionName} is available.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
-                if (info.releaseNotes.isNotBlank()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        info.releaseNotes.take(1200),
-                        style = MaterialTheme.typography.bodySmall,
+                AppUpdate.minimalFeatureLines(info.releaseNotes).forEach { line ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(line, style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
+                        maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
                 if (downloading) {
                     Spacer(Modifier.height(14.dp))

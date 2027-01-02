@@ -65,6 +65,7 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.DensitySmall
 import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
@@ -114,8 +115,6 @@ import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
-import com.muvi.designsystem.backdrop.GlassIconButton
-import com.muvi.designsystem.components.MuviGlassSegmented
 import com.muvi.designsystem.components.MuviLogo
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
@@ -589,7 +588,15 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     onRefresh = { refreshLibrary() },
                     onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
                     onOpenSort = { sortDialogOpen = true },
-                    onSelect = { selectionMode = true }
+                    onSelect = { selectionMode = true },
+                    viewMode = viewMode,
+                    onCycleView = {
+                        selectViewMode(when (viewMode) {
+                            VideoViewMode.LIST -> VideoViewMode.GRID
+                            VideoViewMode.GRID -> VideoViewMode.COMPACT
+                            VideoViewMode.COMPACT -> VideoViewMode.LIST
+                        })
+                    }
                 )
                 if (showSearch) {
                     MuviSearchBar(
@@ -710,13 +717,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                                 onLongClick = { if (selectionMode) toggleSelection(hero.id) else enterSelection(hero.id) })
                         }
                     }
-                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
-                        ViewModeToggle(
-                            mode = viewMode,
-                            inFolder = false,
-                            onSelect = selectViewMode
-                        )
-                    }
                     item(key = "all-videos-header", contentType = "header") {
                         Text(
                             text = "All videos · ${filtered.size}",
@@ -795,13 +795,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
-                        ViewModeToggle(
-                            mode = viewMode,
-                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
-                            onSelect = selectViewMode
-                        )
-                    }
                     if (isBrowsingAll) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                             Text("All videos · ${filtered.size}",
@@ -833,13 +826,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(0.dp)
                 ) {
-                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
-                        ViewModeToggle(
-                            mode = viewMode,
-                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
-                            onSelect = selectViewMode
-                        )
-                    }
                     if (isBrowsingAll) {
                         item {
                             Text("All videos · ${filtered.size}",
@@ -872,13 +858,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                     contentPadding = PaddingValues(horizontal = MuviSpacing.md, vertical = MuviSpacing.xs),
                     verticalArrangement = Arrangement.spacedBy(MuviSpacing.sm)
                 ) {
-                    stickyHeader(key = "view-mode-toggle", contentType = "toggle") {
-                        ViewModeToggle(
-                            mode = viewMode,
-                            inFolder = filter == VideoFilter.FOLDERS && selectedFolder != null,
-                            onSelect = selectViewMode
-                        )
-                    }
                     if (isBrowsingAll && hero != null) {
                         item(key = "continue-hero", contentType = "hero") {
                             HeroCard(video = hero, selected = hero.id in selectedIds,
@@ -1152,7 +1131,9 @@ private fun VideoHeader(
     onRefresh: () -> Unit,
     onToggleSearch: () -> Unit,
     onOpenSort: () -> Unit,
-    onSelect: () -> Unit
+    onSelect: () -> Unit,
+    viewMode: VideoViewMode,
+    onCycleView: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -1186,23 +1167,34 @@ private fun VideoHeader(
                 overflow = TextOverflow.Ellipsis
             )
         }
-        // All front icons same compact glass circle, refresh included.
-        GlassIconButton(Icons.Filled.Refresh, "Refresh library and folders",
-            onClick = { if (!refreshing) onRefresh() }, size = 42.dp)
-        Spacer(Modifier.width(6.dp))
-        if (showSelect) {
-            GlassIconButton(Icons.Outlined.Checklist, "Select videos", onSelect, size = 42.dp)
-            Spacer(Modifier.width(6.dp))
+        // Plain Google Material icons, no circles. View icon cycles
+        // List -> Grid -> Compact; icon shows the current mode.
+        IconButton(onClick = { if (!refreshing) onRefresh() }, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.Filled.Refresh, "Refresh library and folders", tint = MuviColors.TextPrimary)
         }
-        GlassIconButton(
-            Icons.AutoMirrored.Outlined.Sort,
-            "Sort videos: ${sort.label}", onOpenSort, size = 42.dp,
-        )
-        Spacer(Modifier.width(6.dp))
-        GlassIconButton(
-            if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
-            "Search videos", onToggleSearch, size = 42.dp,
-        )
+        if (showSelect) {
+            IconButton(onClick = onSelect, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Outlined.Checklist, "Select videos", tint = MuviColors.TextPrimary)
+            }
+        }
+        IconButton(onClick = onCycleView, modifier = Modifier.size(44.dp)) {
+            Icon(
+                when (viewMode) {
+                    VideoViewMode.LIST -> Icons.AutoMirrored.Outlined.ViewList
+                    VideoViewMode.GRID -> Icons.Outlined.GridView
+                    VideoViewMode.COMPACT -> Icons.Outlined.DensitySmall
+                },
+                "View: ${viewMode.label}. Tap for next view",
+                tint = MuviColors.Accent,
+            )
+        }
+        IconButton(onClick = onOpenSort, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.AutoMirrored.Outlined.Sort, "Sort videos: ${sort.label}", tint = MuviColors.TextPrimary)
+        }
+        IconButton(onClick = onToggleSearch, modifier = Modifier.size(44.dp)) {
+            Icon(if (searchOpen) Icons.Outlined.Close else Icons.Outlined.Search,
+                "Search videos", tint = MuviColors.TextPrimary)
+        }
     }
 }
 
@@ -2103,31 +2095,6 @@ internal fun formatDuration(ms: Long): String {
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
 }
 
-
-/**
- * Segmented List/Grid/Compact toggle (approved prototype): track
- * #E8E4F4 radius 14 padding 4, selected white with #55478C bold text,
- * save-note underneath.
- */
-@Composable
-private fun ViewModeToggle(
-    mode: VideoViewMode,
-    inFolder: Boolean,
-    onSelect: (VideoViewMode) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MuviColors.Canvas.copy(alpha = 0.88f), MuviColors.Canvas.copy(alpha = 0.72f), MuviColors.Canvas.copy(alpha = 0f))), RoundedCornerShape(16.dp))
-            .padding(vertical = MuviSpacing.xs)
-    ) {
-        MuviGlassSegmented(
-            options = VideoViewMode.entries.map { it.label },
-            selectedIndex = VideoViewMode.entries.indexOf(mode),
-            onSelect = { onSelect(VideoViewMode.entries[it]) }
-        )
-    }
-}
 
 /** Details bottom sheet: clean title, original file name/path, stats, play, watched toggle. */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -57,7 +57,7 @@ import com.muvi.designsystem.theme.MuviSpacing
 fun MuviSurfaceCard(
     modifier: Modifier = Modifier,
     corner: Dp = MuviRadius.md,
-    containerColor: Color = MuviColors.Surface,
+    containerColor: Color = MuviColors.Glass,
     borderColor: Color = MuviColors.BorderSubtle,
     padding: Dp = MuviSpacing.md,
     content: @Composable ColumnScope.() -> Unit

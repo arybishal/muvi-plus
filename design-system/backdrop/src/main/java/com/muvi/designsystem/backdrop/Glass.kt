@@ -96,7 +96,7 @@ object GlassTokens {
     const val HighlightAlpha = 0.35f
     const val BorderAlphaLight = 0.55f
     const val BorderAlphaDark = 0.22f
-    val BlurRadius = 10.dp
+    val BlurRadius = 6.dp // TechKura exact: cheaper blur, same transparent look
     val LensHeight = 24.dp // kit v2 R1
     val LensAmount = 36.dp
     val ButtonBlurRadius = 4.dp
@@ -108,7 +108,12 @@ object GlassTokens {
     const val MinLensApi = 33
     const val MinIntensity = 0.4f
     const val MaxIntensity = 1.6f
+    const val RimAlpha = 0.45f
+    const val SelectedAlpha = 0.22f
 }
+
+/** TechKura frame watchdog: slow glass frames degrade to tint. */
+object GlassPerf { var degraded by mutableStateOf(false) }
 
 data class GlassConfig(val enabled: Boolean = true, val intensity: Float = 1f)
 
@@ -186,7 +191,7 @@ fun rememberGlassBackdrop(): GlassBackdrop {
 /** Wrap ONLY the scrollable content layer. Glass siblings go ABOVE
  *  this in the same parent — never inside it. */
 fun Modifier.recordGlassContent(backdrop: GlassBackdrop): Modifier =
-    this.onGloballyPositioned {
+    if (GlassPerf.degraded) this else this.onGloballyPositioned {
         backdrop.contentPos = it.positionInRoot()
         backdrop.hasContentPos = true
     }.drawWithContent {
@@ -246,11 +251,11 @@ fun Modifier.glassSurface(
     var surfacePos by remember { mutableStateOf(Offset.Zero) }
     var hasSurfacePos by remember { mutableStateOf(false) }
     val lensShader = remember {
-        if (!isEmulatorOrX86() && Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
+        if (!GlassPerf.degraded && !isEmulatorOrX86() && Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
             runCatching { RuntimeShader(LENS_SHADER) }.getOrNull()
         } else null
     }
-    val realBlur = !isEmulatorOrX86() && shouldUseRealBlur(
+    val realBlur = !GlassPerf.degraded && !isEmulatorOrX86() && shouldUseRealBlur(
         Build.VERSION.SDK_INT, config.enabled, backdrop != null) &&
         backdrop!!.hasContentPos && hasSurfacePos
     val intensity = clampGlassIntensity(config.intensity)
