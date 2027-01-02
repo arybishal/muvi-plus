@@ -96,6 +96,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -115,6 +116,8 @@ import com.muvi.core.data.MediaRepository
 import com.muvi.core.data.VideoFileResult
 import com.muvi.core.model.VideoItem
 import com.muvi.core.permissions.hasPermission
+import com.muvi.designsystem.backdrop.glassSurface
+import com.muvi.designsystem.backdrop.recordGlassContent
 import com.muvi.designsystem.components.MuviLogo
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviFilterChip
@@ -176,7 +179,7 @@ private fun List<VideoItem>.applySort(sort: VideoSort): List<VideoItem> = when (
 }
 
 @Composable
-fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modifier: Modifier = Modifier) {
+fun VideoScreen(backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null, repository: MediaRepository, onPlay: (String) -> Unit = {}, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
@@ -566,48 +569,15 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
         }
     }
 
+    var mastheadHeightPx by remember { mutableIntStateOf(0) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val mastheadHeight = if (mastheadHeightPx > 0) with(density) { mastheadHeightPx.toDp() } + 12.dp else 172.dp
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (selectionMode && isListFilter) {
-                SelectionHeader(
-                    count = selectedVideos.size,
-                    allSelected = filtered.isNotEmpty() && selectedVideos.size == filtered.size,
-                    onClose = { exitSelection() },
-                    onToggleAll = {
-                        selectedIds = if (selectedVideos.size == filtered.size) emptySet() else filtered.map { it.id }.toSet()
-                    }
-                )
-            } else {
-                VideoHeader(
-                    count = items.size,
-                    hasPermission = hasPermission,
-                    sort = sort,
-                    searchOpen = showSearch,
-                    refreshing = refreshing,
-                    showSelect = isListFilter && filtered.isNotEmpty(),
-                    onRefresh = { refreshLibrary() },
-                    onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
-                    onOpenSort = { sortDialogOpen = true },
-                    onSelect = { selectionMode = true },
-                    viewMode = viewMode,
-                    onCycleView = {
-                        selectViewMode(when (viewMode) {
-                            VideoViewMode.LIST -> VideoViewMode.GRID
-                            VideoViewMode.GRID -> VideoViewMode.COMPACT
-                            VideoViewMode.COMPACT -> VideoViewMode.LIST
-                        })
-                    }
-                )
-                if (showSearch) {
-                    MuviSearchBar(
-                        query = query,
-                        onQueryChange = { query = it },
-                        placeholder = "Search videos or folders",
-                        modifier = Modifier.padding(horizontal = MuviSpacing.md)
-                    )
-                    Spacer(Modifier.height(MuviSpacing.sm))
-                }
-            }
+        // TechKura topology: ONLY scroll content recorded; floating
+        // glass masthead + dock are siblings above it (2 real-blur).
+        Column(modifier = Modifier.fillMaxSize()
+            .then(if (backdrop != null) Modifier.recordGlassContent(backdrop) else Modifier)) {
+            Spacer(Modifier.height(mastheadHeight))
 
             if (!hasPermission && items.isEmpty()) {
                 MuviPermissionBanner(
@@ -620,17 +590,6 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
                 )
                 return@Column
             }
-
-            FilterRow(
-                filter = filter,
-                selectedFolder = selectedFolder,
-                onSelect = { f ->
-                    filter = f
-                    if (f != VideoFilter.FOLDERS) selectedFolder = null
-                    exitSelection()
-                },
-                onClearFolder = { selectedFolder = null }
-            )
 
             if (filter == VideoFilter.FOLDERS && selectedFolder != null && !selectionMode) {
                 Box(modifier = Modifier.padding(horizontal = MuviSpacing.md)) {
@@ -894,8 +853,72 @@ fun VideoScreen(repository: MediaRepository, onPlay: (String) -> Unit = {}, modi
             }
         }
 
+        // Floating glass masthead (TechKura exact: 14dp/6dp margin,
+        // 26dp radius, glassSurface sibling over recorded content).
+        Column(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                .onSizeChanged { mastheadHeightPx = it.height }
+                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .glassSurface(backdrop, RoundedCornerShape(26.dp))
+                .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp)
+        ) {
+            if (selectionMode && isListFilter) {
+                SelectionHeader(
+                    count = selectedVideos.size,
+                    allSelected = filtered.isNotEmpty() && selectedVideos.size == filtered.size,
+                    onClose = { exitSelection() },
+                    onToggleAll = {
+                        selectedIds = if (selectedVideos.size == filtered.size) emptySet() else filtered.map { it.id }.toSet()
+                    }
+                )
+            } else {
+                VideoHeader(
+                    count = items.size,
+                    hasPermission = hasPermission,
+                    sort = sort,
+                    searchOpen = showSearch,
+                    refreshing = refreshing,
+                    showSelect = isListFilter && filtered.isNotEmpty(),
+                    onRefresh = { refreshLibrary() },
+                    onToggleSearch = { showSearch = !showSearch; if (!showSearch) query = "" },
+                    onOpenSort = { sortDialogOpen = true },
+                    onSelect = { selectionMode = true },
+                    viewMode = viewMode,
+                    onCycleView = {
+                        selectViewMode(when (viewMode) {
+                            VideoViewMode.LIST -> VideoViewMode.GRID
+                            VideoViewMode.GRID -> VideoViewMode.COMPACT
+                            VideoViewMode.COMPACT -> VideoViewMode.LIST
+                        })
+                    }
+                )
+                if (showSearch) {
+                    MuviSearchBar(
+                        query = query,
+                        onQueryChange = { query = it },
+                        placeholder = "Search videos or folders",
+                        modifier = Modifier.padding(horizontal = MuviSpacing.md)
+                    )
+                    Spacer(Modifier.height(MuviSpacing.sm))
+                }
+            }
+
+            FilterRow(
+                filter = filter,
+                selectedFolder = selectedFolder,
+                onSelect = { f ->
+                    filter = f
+                    if (f != VideoFilter.FOLDERS) selectedFolder = null
+                    exitSelection()
+                },
+                onClearFolder = { selectedFolder = null }
+            )
+
+        }
+
         if (selectionMode && isListFilter) {
             SelectionActionBar(
+                backdrop = backdrop,
                 selectedCount = selectedVideos.size,
                 onRename = { selectedVideos.singleOrNull()?.let { renaming = it } },
                 onDelete = { deleting = selectedVideos },
@@ -1029,19 +1052,18 @@ private fun SelectionHeader(
 
 @Composable
 private fun SelectionActionBar(
+    backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null,
     selectedCount: Int,
     onRename: () -> Unit,
     onDelete: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        // Tint only: selection bar lives inside recorded content, so
-        // real backdrop blur there would self-record (kit topology).
-        color = MuviColors.Surface.copy(alpha = 0.92f),
-        shape = RoundedCornerShape(24.dp),
-        shadowElevation = 10.dp,
+    // Glass sibling above recorded content: real TechKura blur.
+    Box(
         modifier = modifier.fillMaxWidth()
+            .glassSurface(backdrop, RoundedCornerShape(24.dp),
+                surfaceAlpha = com.muvi.designsystem.backdrop.GlassTokens.PanelAlpha)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -1138,8 +1160,7 @@ private fun VideoHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(start = MuviSpacing.md, end = MuviSpacing.sm, top = MuviSpacing.md, bottom = MuviSpacing.sm),
+            .padding(start = MuviSpacing.sm, end = 0.dp, top = MuviSpacing.xs, bottom = MuviSpacing.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
         MuviLogo(size = 40.dp)

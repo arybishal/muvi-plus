@@ -43,14 +43,14 @@ private val DarkScheme = darkColorScheme(
     onTertiaryContainer = Color(0xFFFFDCC2),
     background = Color(0xFF000000),
     onBackground = Color(0xFFF4F2EF),
-    surface = Color(0xFF141416),
+    surface = Color(0xFF121212).copy(alpha = 0.97f), // TechKura DialogAlpha glass container
     onSurface = Color(0xFFF4F2EF),
     surfaceVariant = Color(0xFF23232C),
     onSurfaceVariant = Color(0xFFB8B4AE),
     surfaceContainerLowest = Color(0xFF000000),
-    surfaceContainerLow = Color(0xFF0D0D0F),
-    surfaceContainer = Color(0xFF141416),
-    surfaceContainerHigh = Color(0xFF1E1E21).copy(alpha = 0.95f), // DialogAlpha
+    surfaceContainerLow = Color(0xFF232328),
+    surfaceContainer = Color(0xFF121212).copy(alpha = 0.97f),
+    surfaceContainerHigh = Color(0xFF121212).copy(alpha = 0.97f), // DialogAlpha
     surfaceContainerHighest = Color(0xFF2A2A2E),
     outline = Color(0xFF8A8680),
     outlineVariant = Color(0xFF2E2E33),
@@ -88,14 +88,14 @@ private val LightScheme = lightColorScheme(
     onTertiaryContainer = Color(0xFF2E2456),
     background = Color(0xFFF7F6FB),
     onBackground = Color(0xFF1B1830),
-    surface = Color.White,
+    surface = Color(0xFFFAFAFA).copy(alpha = 0.97f), // TechKura DialogAlpha glass container
     onSurface = Color(0xFF1B1830),
     surfaceVariant = Color(0xFFEDEAF6),
     onSurfaceVariant = Color(0xFF5B5570),
     surfaceContainerLowest = Color.White,
     surfaceContainerLow = Color(0xFFF3F1FA),
-    surfaceContainer = Color(0xFFEFEBF7),
-    surfaceContainerHigh = Color(0xFFE8E4F4).copy(alpha = 0.95f), // DialogAlpha
+    surfaceContainer = Color(0xFFFAFAFA).copy(alpha = 0.97f),
+    surfaceContainerHigh = Color(0xFFFAFAFA).copy(alpha = 0.97f), // DialogAlpha
     surfaceContainerHighest = Color(0xFFDFD8F0),
     outline = Color(0xFF8B84A8),
     outlineVariant = Color(0xFFD9D2EC),

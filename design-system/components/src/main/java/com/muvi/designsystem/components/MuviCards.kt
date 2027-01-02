@@ -45,7 +45,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muvi.designsystem.backdrop.GlassTokens
 import com.muvi.designsystem.backdrop.MuviBackdrop
+import com.muvi.designsystem.backdrop.glassTint
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.designsystem.theme.MuviSpacing
@@ -64,10 +66,9 @@ fun MuviSurfaceCard(
 ) {
     val shape = RoundedCornerShape(corner)
     Column(
+        // TechKura exact in-content glass: glassTint CardAlpha + rim.
         modifier = modifier
-            .clip(shape)
-            .background(containerColor)
-            .border(1.dp, borderColor, shape)
+            .glassTint(shape, GlassTokens.CardAlpha)
             .padding(padding),
         content = content
     )

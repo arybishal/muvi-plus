@@ -222,7 +222,7 @@ fun MuviGlassSegmented(
     }
 }
 
-/** Glass selection chip: tint morph + press scale, spring unless reduced. */
+/** Glass selection chip: TechKura exact GlassChip. */
 @Composable
 fun MuviGlassChip(
     label: String,
@@ -230,55 +230,7 @@ fun MuviGlassChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val reduced = LocalReducedEffects.current
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val container by animateColorAsState(
-        targetValue = when {
-            selected -> MuviColors.Accent.copy(alpha = 0.92f)
-            dark -> Color.White.copy(alpha = 0.10f)
-            else -> Color(0xFF55478C).copy(alpha = 0.08f)
-        },
-        animationSpec = tween(if (reduced) 0 else 200),
-        label = "glassChipContainer",
-    )
-    val content by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.onPrimary
-        else MuviColors.TextSecondary,
-        animationSpec = tween(if (reduced) 0 else 200),
-        label = "glassChipContent",
-    )
-    val pressScale by animateFloatAsState(
-        targetValue = if (pressed && !reduced) 0.97f else 1f,
-        animationSpec = spring(dampingRatio = 1f, stiffness = 500f),
-        label = "glassChipPress",
-    )
-    Box(
-        modifier = modifier
-            .scale(pressScale)
-            .clip(CircleShape)
-            .background(container)
-            .border(
-                1.dp,
-                if (selected) Color.White.copy(alpha = 0.45f)
-                else if (dark) Color.White.copy(alpha = 0.20f)
-                else Color.White.copy(alpha = 0.65f),
-                CircleShape,
-            )
-            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp)
-            .semantics { role = Role.Tab; contentDescription = label },
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = if (selected) "✓ $label" else label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
-            ),
-            color = content,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
+    com.muvi.designsystem.backdrop.GlassChip(
+        label = if (selected) "\u2713 $label" else label,
+        selected = selected, modifier = modifier, onClick = onClick)
 }

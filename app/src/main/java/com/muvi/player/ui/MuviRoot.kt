@@ -130,14 +130,17 @@ fun MuviRoot(
     // recorded (no real refraction over playing video, tint only).
     val backdrop = rememberMuviBackdrop()
     // TechKura frame watchdog: slow glass frames degrade to tint.
+    // Starts after startup/thumbnail settle so first-load jank does
+    // not permanently kill the glass effect (v1.0.30 user report).
     LaunchedEffect(reduced) {
         if (reduced) return@LaunchedEffect
+        kotlinx.coroutines.delay(3000)
         var slow = 0; var last = 0L; var frames = 0
         while (!GlassPerf.degraded && frames < 600) {
             val now = androidx.compose.runtime.withFrameNanos { it }
             if (last != 0L && now - last > 50_000_000L) slow++
             last = now; frames++
-            if (frames > 120 && slow > 40) GlassPerf.degraded = true
+            if (frames > 240 && slow > 80) GlassPerf.degraded = true
         }
     }
 
@@ -178,14 +181,16 @@ fun MuviRoot(
             NavHost(
                 navController = navController,
                 startDestination = MuviDestination.Home.route,
+                // TechKura topology: each screen records ONLY its scroll
+                // content; masthead + dock are glass siblings above it.
                 modifier = if (showBottomBar) Modifier.padding(inner).statusBarsPadding()
-                               .muviRecordBackdrop(backdrop)
                            else Modifier.padding(inner),
                 enterTransition = { fadeIn(animationSpec = tween(animMs)) },
                 exitTransition = { fadeOut(animationSpec = tween(0)) }, // R8 no ghost overlap
             ) {
                 composable(MuviDestination.Downloads.route) {
                     DownloadsScreen(
+                        backdrop = backdrop,
                         engine = downloads,
                         sharedUrl = sharedUrl,
                         onConsumeSharedUrl = onConsumeSharedUrl,
@@ -209,18 +214,21 @@ fun MuviRoot(
                 }
                 composable(MuviDestination.Home.route) {
                     VideoScreen(
+                        backdrop = backdrop,
                         repository = repository,
                         onPlay = { id -> navController.navigate("player/${Uri.encode(id)}") }
                     )
                 }
                 composable(MuviDestination.Folders.route) {
                     LibraryScreen(
+                        backdrop = backdrop,
                         repository = repository,
                         onPlayVideo = { id -> navController.navigate("player/${Uri.encode(id)}") }
                     )
                 }
                 composable(MuviDestination.Settings.route) {
                     SettingsScreen(
+                        backdrop = backdrop,
                         reducedEffects = reduced,
                         onSetReducedEffects = { enabled ->
                             scope.launch { preferences.setReducedEffects(enabled) }

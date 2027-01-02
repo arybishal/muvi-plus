@@ -81,6 +81,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.muvi.designsystem.backdrop.recordGlassContent
 import com.muvi.designsystem.components.MuviGlassChip
 import com.muvi.feature.downloader.engine.DownloadPreset
 import com.muvi.feature.downloader.engine.ErrorMessages
@@ -123,6 +124,7 @@ sealed interface PreviewState {
  */
 @Composable
 fun DownloadsScreen(
+    backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null,
     engine: MediaEngine,
     sharedUrl: String?,
     onConsumeSharedUrl: () -> Unit,
@@ -249,7 +251,8 @@ fun DownloadsScreen(
     // Fixed top section (title, paste box, quality chips, Download button, filter tabs)
     // stays put like Videos/Library; only the downloads list below scrolls.
     Column(
-        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding(),
+        modifier = modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).imePadding()
+            .then(if (backdrop != null) Modifier.recordGlassContent(backdrop) else Modifier),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth()

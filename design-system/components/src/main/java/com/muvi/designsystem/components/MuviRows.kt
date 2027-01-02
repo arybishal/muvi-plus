@@ -44,6 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.muvi.designsystem.backdrop.GlassChip
+import com.muvi.designsystem.backdrop.GlassTokens
+import com.muvi.designsystem.backdrop.glassTint
 import com.muvi.designsystem.theme.MuviColors
 import com.muvi.designsystem.theme.MuviRadius
 import com.muvi.designsystem.theme.MuviSpacing
@@ -73,32 +76,8 @@ fun MuviFilterChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Glass chip: translucent control layer, accent only when selected.
-    // LiquidGlassKit: ChipAlpha tint, selected accent at 0.88.
-    val bg = if (selected) MuviColors.Accent.copy(alpha = 0.88f) else MuviColors.SurfaceElevated.copy(alpha = 0.58f)
-    val border = if (selected) MuviColors.Accent else MuviColors.BorderSubtle
-    val textColor = if (selected) {
-        MaterialTheme.colorScheme.onPrimary
-    } else {
-        MuviColors.TextSecondary
-    }
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(MuviRadius.pill))
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(MuviRadius.pill),
-        color = bg,
-        shadowElevation = if (selected) 2.dp else 0.dp,
-        border = BorderStroke(1.dp, border)
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-            style = MaterialTheme.typography.labelLarge,
-            color = textColor,
-            maxLines = 1
-        )
-    }
+    // TechKura exact GlassChip: ChipAlpha tint, accent selected 0.88.
+    GlassChip(label = label, selected = selected, modifier = modifier, onClick = onClick)
 }
 
 @Composable
@@ -182,8 +161,8 @@ fun MuviSearchBar(
             focusedBorderColor = MuviColors.Focus,
             unfocusedBorderColor = MuviColors.Border,
             cursorColor = MuviColors.Accent,
-            focusedContainerColor = MuviColors.Surface,
-            unfocusedContainerColor = MuviColors.Surface,
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = GlassTokens.ChipAlpha),
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = GlassTokens.ChipAlpha),
         )
     )
 }

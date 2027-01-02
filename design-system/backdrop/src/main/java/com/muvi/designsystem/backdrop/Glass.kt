@@ -8,21 +8,32 @@ import android.graphics.Shader
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import com.muvi.designsystem.theme.LocalReducedEffects
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,16 +46,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -53,38 +65,26 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
- * iPhone Liquid Glass System (user order 2026-12-26), kit in
- * design/LiquidGlassKit/. Token values are the kit's, unchanged.
- *
- * Dependency reality: the kit's io.github.kyant0:backdrop:2.0.2 needs
- * compileSdk 37.2 / AGP 9.1+ / Kotlin 2.4 / Compose 1.13; this app
- * builds on AGP 8.7.3 / Kotlin 2.0.21 / compileSdk 35 from a local
- * mirror that has none of those. Rather than break the app, the same
- * system is implemented natively here with the identical topology,
- * tokens and elements: the content layer is recorded into a
- * [GraphicsLayer] and glass siblings above it draw that layer back
- * through a platform RenderEffect blur (API 31+) plus an AGSL lens
- * refraction pass (API 33+). The element API mirrors the kit
- * (glassSurface / GlassCard / GlassPanel / chips / slider), so the
- * Backdrop library can drop in later behind this file.
- *
- * CRASH-SAFE TOPOLOGY (kit rule, never break): a glass element is
- * NEVER inside the layer it records. [recordGlassContent] wraps ONLY
- * scrollable content; every real-blur surface is a sibling above it.
- * In-content cards/chips/search and separate-window dialogs/sheets/
- * menus use translucent tint, never recorded blur. At most two
- * real-blur surfaces per screen.
+ * FileSpace v0.3.0 transparent glass, copied verbatim (user order
+ * 2026-12-27: exact same, not lighter) — tokens/alphas/AGSL lens/
+ * blur/rim/topology/drag/toggle identical; only accent adapted to
+ * MUVI orange. No solid white backing behind
+ * masthead/dock: content recorded, glass siblings above draw it
+ * back through RenderEffect blur (API 31+) + AGSL lens (API 33+).
+ * Max 2 real-blur surfaces; cards/chips/buttons tint.
  */
 object GlassTokens {
     const val SurfaceAlpha = 0.62f // raised v0.2.1: readability over busy content
@@ -96,7 +96,7 @@ object GlassTokens {
     const val HighlightAlpha = 0.35f
     const val BorderAlphaLight = 0.55f
     const val BorderAlphaDark = 0.22f
-    val BlurRadius = 6.dp // TechKura exact: cheaper blur, same transparent look
+    val BlurRadius = 6.dp // v2.2.5 ANR: cheaper blur, same transparent look
     val LensHeight = 24.dp // kit v2 R1
     val LensAmount = 36.dp
     val ButtonBlurRadius = 4.dp
@@ -110,14 +110,19 @@ object GlassTokens {
     const val MaxIntensity = 1.6f
     const val RimAlpha = 0.45f
     const val SelectedAlpha = 0.22f
+    val GlassSurface = Color(0xFFFAFAFA)
+    val GlassBorder = Color.White.copy(alpha = BorderAlphaLight)
+    val Accent = Color(0xFFFF7A1A) // MUVI orange; all other tokens exact TechKura
 }
-
-/** TechKura frame watchdog: slow glass frames degrade to tint. */
-object GlassPerf { var degraded by mutableStateOf(false) }
 
 data class GlassConfig(val enabled: Boolean = true, val intensity: Float = 1f)
 
 val LocalGlassConfig = staticCompositionLocalOf { GlassConfig() }
+
+/** Frame watchdog: if real blur/lens makes frames slow on this
+ *  phone, glass auto-degrades to translucent tint (still glassy,
+ *  no recording/blur cost) instead of hanging. Set by MuviRoot. */
+object GlassPerf { var degraded by mutableStateOf(false) }
 
 fun clampGlassIntensity(v: Float): Float =
     if (v.isNaN()) 1f else v.coerceIn(GlassTokens.MinIntensity, GlassTokens.MaxIntensity)
@@ -127,23 +132,22 @@ fun clampGlassIntensity(v: Float): Float =
 fun shouldUseRealBlur(sdkInt: Int, enabled: Boolean, hasBackdrop: Boolean): Boolean =
     enabled && hasBackdrop && sdkInt >= GlassTokens.MinBlurApi
 
-/** Emulator/x86 GPU stacks (LDPlayer etc.) can native-crash on recorded-layer
- *  blur + AGSL lens even when the Java calls succeed. Tint fallback there;
- *  phones (arm) keep exact Liquid Glass v3. */
+fun shouldUseLens(sdkInt: Int, enabled: Boolean, hasBackdrop: Boolean): Boolean =
+    shouldUseRealBlur(sdkInt, enabled, hasBackdrop) && sdkInt >= GlassTokens.MinLensApi
+
+/** Emulator/x86 GPU stacks (LDPlayer) can native-crash on recorded
+ *  blur + AGSL lens. Tint fallback there; phones keep exact glass. */
 fun isEmulatorOrX86(): Boolean = runCatching {
-    val fp = (android.os.Build.FINGERPRINT ?: "").lowercase()
-    val model = (android.os.Build.MODEL ?: "").lowercase()
-    val product = (android.os.Build.PRODUCT ?: "").lowercase()
-    val hardware = (android.os.Build.HARDWARE ?: "").lowercase()
-    android.os.Build.SUPPORTED_ABIS.any { it.contains("x86") } ||
+    val fp = (Build.FINGERPRINT ?: "").lowercase()
+    val model = (Build.MODEL ?: "").lowercase()
+    val product = (Build.PRODUCT ?: "").lowercase()
+    val hardware = (Build.HARDWARE ?: "").lowercase()
+    Build.SUPPORTED_ABIS.any { it.contains("x86") } ||
         fp.contains("generic") || fp.contains("unknown") || fp.contains("emulator") ||
         model.contains("emulator") || model.contains("android sdk") || model.contains("ldplayer") ||
         product.contains("sdk") || product.contains("emulator") || product.contains("ldplayer") ||
         hardware.contains("goldfish") || hardware.contains("ranchu") || hardware.contains("ldplayer")
 }.getOrDefault(false)
-
-fun shouldUseLens(sdkInt: Int, enabled: Boolean, hasBackdrop: Boolean): Boolean =
-    shouldUseRealBlur(sdkInt, enabled, hasBackdrop) && sdkInt >= GlassTokens.MinLensApi
 
 /** Blur radius in px for a token radius at a user intensity. */
 fun glassBlurPx(radiusDp: Float, intensity: Float, density: Float): Float =
@@ -191,11 +195,10 @@ fun rememberGlassBackdrop(): GlassBackdrop {
 /** Wrap ONLY the scrollable content layer. Glass siblings go ABOVE
  *  this in the same parent — never inside it. */
 fun Modifier.recordGlassContent(backdrop: GlassBackdrop): Modifier =
-    if (GlassPerf.degraded) this else this.onGloballyPositioned {
+    if (GlassPerf.degraded || isEmulatorOrX86()) this else this.onGloballyPositioned {
         backdrop.contentPos = it.positionInRoot()
         backdrop.hasContentPos = true
     }.drawWithContent {
-        if (isEmulatorOrX86()) { drawContent(); return@drawWithContent }
         // Guarded (Samachar v1.9.0 lesson): any recording fault
         // falls back to plain content, never a launch crash.
         val ok = runCatching {
@@ -251,7 +254,7 @@ fun Modifier.glassSurface(
     var surfacePos by remember { mutableStateOf(Offset.Zero) }
     var hasSurfacePos by remember { mutableStateOf(false) }
     val lensShader = remember {
-        if (!GlassPerf.degraded && !isEmulatorOrX86() && Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
+        if (Build.VERSION.SDK_INT >= GlassTokens.MinLensApi) {
             runCatching { RuntimeShader(LENS_SHADER) }.getOrNull()
         } else null
     }
@@ -355,65 +358,121 @@ fun Modifier.glassTint(
         .border(1.dp, border, shape)
 }
 
-/** In-content glass card (kit GlassCard). */
+
+/** In-content glass card: FileSpace glassTint, CardAlpha verbatim. */
 @Composable
 fun GlassCard(
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(20.dp),
+    shape: Shape = RoundedCornerShape(22.dp),
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     var m = modifier.glassTint(shape, GlassTokens.CardAlpha)
-    if (onClick != null) m = m.clickable(role = Role.Button, onClick = onClick)
+    if (onClick != null) m = m.pressable(onClick = onClick)
     Box(m) { content() }
 }
 
-/** Panel surface (kit GlassPanel): real blur with a backdrop
- *  sibling, PanelAlpha tint without. */
 @Composable
 fun GlassPanel(
-    backdrop: GlassBackdrop? = null,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(24.dp),
+    shape: Shape = RoundedCornerShape(26.dp),
     content: @Composable () -> Unit,
 ) {
-    val m = if (backdrop != null) {
-        modifier.glassSurface(backdrop, shape, surfaceAlpha = GlassTokens.PanelAlpha)
-    } else {
-        modifier.glassTint(shape, GlassTokens.PanelAlpha)
-    }
-    Box(m) { content() }
+    Box(modifier.glassTint(shape, GlassTokens.PanelAlpha)) { content() }
 }
 
-/** Circular glass icon button (tint; bars carry the real blur). */
+/** Filter chip: FileSpace ChipAlpha tint, accent selected, never wraps. */
 @Composable
-fun GlassIconButton(
-    icon: ImageVector,
-    description: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tint: Color? = null,
-    backdrop: GlassBackdrop? = null,
-    size: Dp = 48.dp,
-) {
+fun GlassChip(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Box(
-        modifier.size(size)
-            .glassSurface(
-                backdrop, CircleShape,
-                blurRadius = GlassTokens.ButtonBlurRadius,
-                lensHeight = GlassTokens.ButtonLensHeight,
-                lensAmount = GlassTokens.ButtonLensAmount,
-                shadow = GlassTokens.CardShadow)
-            .clip(CircleShape)
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = description },
+        modifier.heightIn(min = 48.dp)
+            .then(if (selected) Modifier.clip(RoundedCornerShape(999.dp))
+                .background(GlassTokens.Accent.copy(alpha = 0.88f), RoundedCornerShape(999.dp))
+                .border(1.dp, GlassTokens.Accent, RoundedCornerShape(999.dp))
+            else Modifier.glassTint(RoundedCornerShape(999.dp), GlassTokens.ChipAlpha))
+            .pressable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription = null,
-            tint = tint ?: MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.labelMedium,
+            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1, softWrap = false)
     }
 }
+
+/** Plain icon button (no circle bg/border, user order v2.3.1); 48dp hitbox. */
+@Composable
+fun BarIconButton(
+    icon: ImageVector,
+    description: String,
+    modifier: Modifier = Modifier,
+    tint: Color? = null,
+    badge: Int = 0,
+    size: Dp = 48.dp,
+    onClick: () -> Unit,
+) {
+    val hit = maxOf(size, 48.dp)
+    Box(modifier.size(hit)) {
+        Box(
+            Modifier.size(hit)
+                .pressable(onClick = onClick)
+                .semantics { contentDescription = description },
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription = null, tint = tint ?: MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp))
+        }
+        if (badge > 0) {
+            Box(Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 2.dp)
+                .clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.error)
+                .padding(horizontal = 6.dp, vertical = 1.dp)) {
+                Text(if (badge > 99) "99+" else "$badge", color = Color.White,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontFeatureSettings = "tnum"))
+            }
+        }
+    }
+}
+
+/** Pill glass button: FileSpace chip tint / accent primary. */
+@Composable
+fun GlassButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    primary: Boolean = false,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier.heightIn(min = 48.dp)
+            .then(if (primary) Modifier.clip(RoundedCornerShape(999.dp))
+                .background(GlassTokens.Accent.copy(alpha = if (enabled) 0.88f else 0.35f),
+                    RoundedCornerShape(999.dp))
+                .border(1.dp, GlassTokens.Accent, RoundedCornerShape(999.dp))
+            else Modifier.glassTint(RoundedCornerShape(999.dp), GlassTokens.ChipAlpha))
+            .pressable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        if (icon != null) {
+            Icon(icon, contentDescription = null,
+                tint = if (primary) Color.White else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text, style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = if (primary) Color.White else MaterialTheme.colorScheme.onSurface,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** Tint bar inside recorded content (reader/settings top bars). */
+@Composable
+fun Modifier.glassTintBar(shape: Shape = RoundedCornerShape(999.dp)): Modifier =
+    this.glassTint(shape, GlassTokens.PanelAlpha)
 
 /** iPhone glass toggle (v0.2.1): translucent track, glass thumb
  *  with lens rim highlight, spring slide, tap + drag thumb.
@@ -425,7 +484,7 @@ fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
     val offset by androidx.compose.animation.core.animateDpAsState(
         targetValue = if (checked) 20.dp else 0.dp,
         animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 1f, stiffness = 600f), label = "glassSwitch")
+            dampingRatio = 0.75f, stiffness = 600f), label = "glassSwitch")
     var dragX by remember { mutableStateOf<Float?>(null) }
     Box(
         Modifier.size(width = 51.dp, height = 48.dp)
@@ -453,7 +512,7 @@ fun GlassSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit,
         Box(Modifier.size(width = 51.dp, height = 31.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(
-                if (checked) Color(0xFF30C453).copy(
+                if (checked) GlassTokens.Accent.copy(
                     alpha = if (config.enabled) 0.62f else 1f) // kit v2 R13
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(
                     alpha = if (config.enabled) 0.34f else 0.45f),
@@ -527,7 +586,7 @@ fun GlassSlider(
             .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)))
         Box(Modifier.size(width = 13.dp + (trackWidth - 26.dp) * fraction, height = 6.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0xFF0A84FF)))
+            .background(GlassTokens.Accent))
         Box(Modifier.offset(x = (trackWidth - 26.dp) * fraction)
             .size(26.dp)
             .shadow(3.dp, CircleShape)
@@ -542,3 +601,23 @@ fun GlassSlider(
 fun tabIndexForFraction(fraction: Float, count: Int): Int =
     if (count <= 1) 0 else (fraction.coerceIn(0f, 0.999f) * count).toInt()
         .coerceIn(0, count - 1)
+
+/** TechKura pressable verbatim (Tokens.kt): press scale 0.97, 120ms. */
+@Composable
+fun Modifier.pressable(
+    enabled: Boolean = true,
+    role: Role? = Role.Button,
+    onClick: () -> Unit,
+): Modifier {
+    val reduced = LocalReducedEffects.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && !reduced) 0.97f else 1f,
+        animationSpec = tween(120), label = "pressScale")
+    return this
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clickable(interactionSource = interaction,
+            indication = LocalIndication.current,
+            enabled = enabled, role = role, onClick = onClick)
+}

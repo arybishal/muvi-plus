@@ -69,6 +69,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.muvi.core.datastore.MuviPreferences
+import com.muvi.designsystem.backdrop.recordGlassContent
 import com.muvi.designsystem.components.MuviGlassSwitch
 import com.muvi.designsystem.components.MuviDivider
 import com.muvi.designsystem.components.MuviLogo
@@ -114,6 +115,7 @@ data class DownloadSettingsSummary(
  */
 @Composable
 fun SettingsScreen(
+    backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null,
     reducedEffects: Boolean = false,
     onSetReducedEffects: (Boolean) -> Unit = {},
     resumePlayback: Boolean = true,
@@ -185,7 +187,8 @@ fun SettingsScreen(
     }
 
     // Fixed top bar like Videos/Library; only the settings list below scrolls.
-    Column(modifier = modifier.fillMaxSize()) {
+    Column(modifier = modifier.fillMaxSize()
+        .then(if (backdrop != null) Modifier.recordGlassContent(backdrop) else Modifier)) {
         Box(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = MuviSpacing.md, vertical = MuviSpacing.sm),

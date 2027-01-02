@@ -71,6 +71,7 @@ import com.muvi.core.model.LibraryItem
 import com.muvi.core.model.MediaKind
 import com.muvi.core.model.SourceType
 import com.muvi.core.permissions.hasPermission
+import com.muvi.designsystem.backdrop.recordGlassContent
 import com.muvi.designsystem.components.MuviCirclePlayButton
 import com.muvi.designsystem.components.MuviEmptyState
 import com.muvi.designsystem.components.MuviGradientProgressBar
@@ -113,6 +114,7 @@ private enum class LibrarySort(val label: String) {
  */
 @Composable
 fun LibraryScreen(
+    backdrop: com.muvi.designsystem.backdrop.GlassBackdrop? = null,
     repository: MediaRepository,
     onPlayVideo: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -266,6 +268,7 @@ fun LibraryScreen(
         modifier = modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(LibraryShellTop, LibraryShellBottom)))
+            .then(if (backdrop != null) Modifier.recordGlassContent(backdrop) else Modifier)
     ) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
